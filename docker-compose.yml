@@ -1,7 +1,6 @@
 services:
   connsect:
     image: bansheetech/connsect:latest
-    build: .
     restart: unless-stopped
     ports:
       - "17777:8765"
