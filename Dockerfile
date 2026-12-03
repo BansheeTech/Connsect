@@ -31,10 +31,12 @@ ENV PYTHONUNBUFFERED=1 \
     CONNSECT_PORT=8765 \
     CONNSECT_DOCKER=1
 
-USER connsect
 WORKDIR /data
 VOLUME /data
 EXPOSE 8765
+
+# Bind-mounted folders are created by root: take /data over, then run unprivileged.
+ENTRYPOINT ["/bin/sh", "-c", "if [ \"$(id -u)\" = 0 ]; then chown -R connsect:connsect /data && exec setpriv --reuid=connsect --regid=connsect --init-groups \"$@\"; fi; exec \"$@\"", "connsect"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ['CONNSECT_PORT']}/health\", timeout=4)"]
