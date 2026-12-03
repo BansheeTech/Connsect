@@ -22,6 +22,7 @@ COPY --from=ui /build/src/connsect/web src/connsect/web
 RUN pip install --no-cache-dir --disable-pip-version-check . && rm -rf /build
 
 COPY LICENSE NOTICE.md /usr/share/doc/connsect/
+COPY --chmod=755 entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN useradd --system --uid 10001 --home-dir /data --no-create-home connsect \
     && mkdir /data && chown connsect:connsect /data
 
@@ -35,8 +36,7 @@ WORKDIR /data
 VOLUME /data
 EXPOSE 8765
 
-# Bind-mounted folders are created by root: take /data over, then run unprivileged.
-ENTRYPOINT ["/bin/sh", "-c", "if [ \"$(id -u)\" = 0 ]; then chown -R connsect:connsect /data && exec setpriv --reuid=connsect --regid=connsect --init-groups \"$@\"; fi; exec \"$@\"", "connsect"]
+ENTRYPOINT ["entrypoint.sh"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen(f\"http://127.0.0.1:{os.environ['CONNSECT_PORT']}/health\", timeout=4)"]
