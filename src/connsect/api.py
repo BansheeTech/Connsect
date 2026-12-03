@@ -1,0 +1,453 @@
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import urllib.request
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, TransportSecuritySettings
+from pydantic import BaseModel, Field
+from starlette.routing import Route
+
+from . import DEFAULT_SOURCE_URL, __version__
+from .hub import SWEEP_EVERY_S, Forbidden, Hub, HubError, Participant, hash_token
+from .instructions import AGENT_INSTRUCTIONS
+from .mcp_server import bearer, build_mcp
+from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
+
+log = logging.getLogger("connsect")
+
+SESSION_COOKIE = "connsect_session"
+# Cross-site requests cannot set a custom header without a CORS preflight, which the hub never grants.
+CSRF_HEADER = "x-connsect"
+WEB_DIR = Path(__file__).parent / "web"
+
+
+class OpenTopic(BaseModel):
+    topic_id: str
+    title: str
+    goal: str = ""
+    members: list[str] = Field(default_factory=list)
+    settings: TopicSettings | None = None
+
+
+class AddMember(BaseModel):
+    participant_id: str
+
+
+class Icon(BaseModel):
+    seed: str | None = None
+    color: int | None = None
+
+
+class NewAgent(BaseModel):
+    participant_id: str
+    display_name: str | None = None
+    roles: list[str] = Field(default_factory=list)
+
+
+class CloseTopic(BaseModel):
+    summary: str
+    cancel_open_tasks: bool = False
+
+
+class Note(BaseModel):
+    text: str
+    mentions: list[str] = Field(default_factory=list)
+
+
+class CreateTask(BaseModel):
+    title: str
+    steps: list[StepSpec]
+    instructions: str = ""
+    assignee: str | None = None
+    role: str | None = None
+    requires_human_review: bool = False
+
+
+class Claim(BaseModel):
+    task_id: int | None = None
+    topic_id: str | None = None
+
+
+class Report(BaseModel):
+    steps: list[StepUpdate]
+    note: str = ""
+
+
+class Review(BaseModel):
+    accept: bool
+    note: str = ""
+
+
+class Reason(BaseModel):
+    reason: str
+
+
+class Ask(BaseModel):
+    to: str
+    question: str
+    options: list[str]
+    task_id: int | None = None
+
+
+class Answer(BaseModel):
+    option: str
+
+
+class ApprovalRequest(BaseModel):
+    step_id: int
+    reason: str
+
+
+class Decision(BaseModel):
+    approve: bool
+    note: str = ""
+
+
+class Propose(BaseModel):
+    question: str
+    options: list[str]
+    policy: ProposalPolicy = ProposalPolicy.MAJORITY
+    voters: list[str] | None = None
+
+
+class Vote(BaseModel):
+    option: str
+    comment: str = ""
+
+
+class SignIn(BaseModel):
+    token: str
+
+
+async def current_participant(request: Request, authorization: Annotated[str | None, Header()] = None) -> Participant:
+    """Async on purpose: the hub's SQLite connection is only used from the event loop thread, and
+    FastAPI would run a plain `def` dependency in a threadpool."""
+    hub: Hub = request.app.state.hub
+    token = bearer({"authorization": authorization or ""})
+    if token:
+        return hub.authenticate(token)
+    session = request.cookies.get(SESSION_COOKIE)
+    if session:
+        if request.headers.get(CSRF_HEADER) != "1":
+            raise Forbidden(f"cookie sessions need the {CSRF_HEADER}: 1 header")
+        return hub.authenticate_session(session)
+    raise Forbidden("missing bearer token or session")
+
+
+Me = Annotated[Participant, Depends(current_participant)]
+
+
+CLIENT_INFO_META_KEY = "io.modelcontextprotocol/clientInfo"
+
+
+def _client_info(message: Any) -> dict[str, Any] | None:
+    """From `initialize` (handshake clients) or from a request's _meta (newer clients)."""
+    if not isinstance(message, dict):
+        return None
+    params = message.get("params") or {}
+    if not isinstance(params, dict):
+        return None
+    if message.get("method") == "initialize" and isinstance(params.get("clientInfo"), dict):
+        return params["clientInfo"]
+    meta = params.get("_meta") or {}
+    info = meta.get(CLIENT_INFO_META_KEY) if isinstance(meta, dict) else None
+    return info if isinstance(info, dict) else None
+
+
+class ClientInfoRecorder:
+    """Records which MCP client an agent uses, then hands the untouched body to the MCP app."""
+
+    def __init__(self, app: Any, hub: Hub) -> None:
+        self.app = app
+        self.hub = hub
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or scope["method"] != "POST":
+            await self.app(scope, receive, send)
+            return
+        body = b""
+        more = True
+        while more:
+            message = await receive()
+            if message["type"] != "http.request":
+                break
+            body += message.get("body", b"")
+            more = message.get("more_body", False)
+            if len(body) > DEFAULT_MAX_REQUEST_BODY_SIZE:
+                break  # let the MCP app reject oversized bodies; don't parse them
+        self._record(scope, body)
+        replayed = False
+
+        async def replay() -> Any:
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": body, "more_body": more}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+    def _record(self, scope: Any, body: bytes) -> None:
+        if b"clientInfo" not in body:
+            return
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return
+        for message in payload if isinstance(payload, list) else [payload]:
+            info = _client_info(message)
+            if not info:
+                continue
+            headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+            token = bearer(headers)
+            row = self.hub.db.execute(
+                "SELECT id FROM participants WHERE token_hash = ?", (hash_token(token),)
+            ).fetchone() if token else None
+            if row:
+                name = str(info.get("title") or info.get("name") or "").strip()
+                version = str(info.get("version") or "").strip()
+                self.hub.record_client(row["id"], f"{name} {version}".strip())
+            return
+
+
+def _post_json(url: str, payload: dict[str, Any]) -> None:
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"}, method="POST"
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 - URL set by the hub admin
+        resp.read()
+
+
+def create_app(
+    hub: Hub,
+    *,
+    host: str = "127.0.0.1",
+    allowed_hosts: list[str] | None = None,
+    source_url: str | None = None,
+) -> FastAPI:
+    source_url = source_url or os.environ.get("CONNSECT_SOURCE_URL") or DEFAULT_SOURCE_URL
+    mcp = build_mcp(hub)
+    security = None
+    if allowed_hosts:
+        security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=allowed_hosts,
+            allowed_origins=[f"http://{h}" for h in allowed_hosts] + [f"https://{h}" for h in allowed_hosts],
+        )
+    mcp_app = mcp.streamable_http_app(
+        streamable_http_path="/mcp", stateless_http=True, json_response=True, host=host, transport_security=security
+    )
+
+    def wake(p: Participant, event: dict[str, Any]) -> None:
+        async def send() -> None:
+            try:
+                await asyncio.to_thread(_post_json, p.wake_url or "", {"participant": p.id, "event": event})
+            except Exception as exc:  # a dead webhook must never break the hub
+                log.warning("wake hook for %s failed: %s", p.id, exc)
+
+        with contextlib.suppress(RuntimeError):
+            asyncio.get_running_loop().create_task(send())
+
+    hub.wake_hook = wake
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        async def sweeper() -> None:
+            while True:
+                await asyncio.sleep(SWEEP_EVERY_S)
+                try:
+                    hub.sweep()
+                except Exception:
+                    log.exception("sweep failed")
+
+        task = asyncio.create_task(sweeper())
+        try:
+            async with mcp.session_manager.run():
+                yield
+        finally:
+            task.cancel()
+
+    app = FastAPI(title="Connsect hub", version=__version__, lifespan=lifespan)
+    app.state.hub = hub
+
+    @app.exception_handler(HubError)
+    async def hub_error(_: Request, exc: HubError) -> JSONResponse:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status)
+
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "version": __version__,
+            "source_url": source_url,
+            "first_run": hub.first_run(),
+            "docker": bool(os.environ.get("CONNSECT_DOCKER")),
+        }
+
+    @app.get("/api/instructions")
+    async def instructions() -> dict[str, str]:
+        return {"instructions": AGENT_INSTRUCTIONS}
+
+    @app.post("/api/session")
+    async def sign_in(body: SignIn, request: Request, response: Response) -> dict[str, Any]:
+        p, secret, expires_at = hub.create_session(body.token)
+        response.set_cookie(
+            SESSION_COOKIE, secret, max_age=int(expires_at - hub.clock()), httponly=True, samesite="strict",
+            secure=request.url.scheme == "https", path="/",
+        )
+        return p.public()
+
+    @app.delete("/api/session")
+    async def sign_out(request: Request, response: Response) -> dict[str, bool]:
+        hub.end_session(request.cookies.get(SESSION_COOKIE))
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return {"ok": True}
+
+    @app.get("/api/me")
+    async def my_work(p: Me) -> dict[str, Any]:
+        return hub.my_work(p) | {"head_seq": hub.head_seq()}
+
+    @app.get("/api/participants")
+    async def participants(p: Me) -> list[dict[str, Any]]:
+        return hub.directory(p)
+
+    @app.post("/api/participants")
+    async def invite_agent(body: NewAgent, p: Me) -> dict[str, Any]:
+        agent, token = hub.invite_agent(p, body.participant_id, body.display_name, body.roles)
+        return agent.public() | {"token": token}
+
+    @app.post("/api/participants/{participant_id}/token")
+    async def reset_agent_token(participant_id: str, p: Me) -> dict[str, str]:
+        return {"token": hub.reset_agent_token(p, participant_id)}
+
+    @app.delete("/api/participants/{participant_id}")
+    async def delete_agent(participant_id: str, p: Me) -> dict[str, bool]:
+        hub.delete_agent(p, participant_id)
+        return {"ok": True}
+
+    @app.put("/api/participants/{participant_id}/icon")
+    async def set_icon(participant_id: str, body: Icon, p: Me) -> dict[str, Any]:
+        return hub.set_icon(p, participant_id, body.seed, body.color).public()
+
+    @app.get("/api/events")
+    async def wait(
+        p: Me, topic_id: str | None = None, timeout_s: float = 30, after: int | None = None
+    ) -> dict[str, Any]:
+        """Without `after`: consume this participant's cursor (agents). With `after`: read from that
+        sequence number without moving any cursor (browser tabs), and return `last_seq`."""
+        if after is not None:
+            events, last = await hub.wait_after(p, after, topic_id, timeout_s)
+            return {"events": events, "timed_out": not events, "last_seq": last}
+        events = await hub.wait(p, topic_id, timeout_s)
+        return {"events": events, "timed_out": not events}
+
+    @app.get("/api/topics/{topic_id}/events")
+    async def topic_history(p: Me, topic_id: str, before: int | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        return hub.topic_history(p, topic_id, before, limit)
+
+    @app.get("/api/topics")
+    async def list_topics(p: Me, include_closed: bool = False) -> list[dict[str, Any]]:
+        return hub.list_topics(p, include_closed)
+
+    @app.post("/api/topics")
+    async def open_topic(p: Me, body: OpenTopic) -> dict[str, Any]:
+        return hub.open_topic(p, body.topic_id, body.title, body.goal, body.members, body.settings)
+
+    @app.get("/api/topics/{topic_id}")
+    async def topic_status(p: Me, topic_id: str) -> dict[str, Any]:
+        return hub.topic_status(p, topic_id)
+
+    @app.patch("/api/topics/{topic_id}/settings")
+    async def update_settings(p: Me, topic_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        return hub.update_topic_settings(p, topic_id, changes)
+
+    @app.post("/api/topics/{topic_id}/members")
+    async def add_member(p: Me, topic_id: str, body: AddMember) -> dict[str, Any]:
+        return hub.add_member(p, topic_id, body.participant_id)
+
+    @app.delete("/api/topics/{topic_id}/members/{participant_id}")
+    async def remove_member(p: Me, topic_id: str, participant_id: str) -> dict[str, Any]:
+        return hub.remove_member(p, topic_id, participant_id)
+
+    @app.post("/api/topics/{topic_id}/close")
+    async def close_topic(p: Me, topic_id: str, body: CloseTopic) -> dict[str, Any]:
+        return hub.close_topic(p, topic_id, body.summary, body.cancel_open_tasks)
+
+    @app.post("/api/topics/{topic_id}/notes")
+    async def post_note(p: Me, topic_id: str, body: Note) -> dict[str, Any]:
+        return hub.post_note(p, topic_id, body.text, body.mentions)
+
+    @app.post("/api/topics/{topic_id}/tasks")
+    async def create_task(p: Me, topic_id: str, body: CreateTask) -> dict[str, Any]:
+        return hub.create_task(p, topic_id, body.title, body.steps, body.instructions, body.assignee, body.role,
+                               body.requires_human_review)
+
+    @app.post("/api/topics/{topic_id}/questions")
+    async def ask(p: Me, topic_id: str, body: Ask) -> dict[str, Any]:
+        return hub.ask_question(p, topic_id, body.to, body.question, body.options, body.task_id)
+
+    @app.post("/api/topics/{topic_id}/proposals")
+    async def propose(p: Me, topic_id: str, body: Propose) -> dict[str, Any]:
+        return hub.propose(p, topic_id, body.question, body.options, body.policy.value, body.voters)
+
+    @app.post("/api/tasks/claim")
+    async def claim(p: Me, body: Claim) -> dict[str, Any]:
+        return hub.claim_task(p, body.task_id, body.topic_id)
+
+    @app.get("/api/tasks/{task_id}")
+    async def get_task(p: Me, task_id: int) -> dict[str, Any]:
+        return hub.get_task(p, task_id)
+
+    @app.post("/api/tasks/{task_id}/report")
+    async def report(p: Me, task_id: int, body: Report) -> dict[str, Any]:
+        return hub.report_progress(p, task_id, body.steps, body.note)
+
+    @app.post("/api/tasks/{task_id}/review")
+    async def review(p: Me, task_id: int, body: Review) -> dict[str, Any]:
+        return hub.review_task(p, task_id, body.accept, body.note)
+
+    @app.post("/api/tasks/{task_id}/cancel")
+    async def cancel(p: Me, task_id: int, body: Reason) -> dict[str, Any]:
+        return hub.cancel_task(p, task_id, body.reason)
+
+    @app.post("/api/tasks/{task_id}/approvals")
+    async def request_approval(p: Me, task_id: int, body: ApprovalRequest) -> dict[str, Any]:
+        return hub.request_approval(p, task_id, body.step_id, body.reason)
+
+    @app.post("/api/approvals/{approval_id}/decide")
+    async def decide(p: Me, approval_id: int, body: Decision) -> dict[str, Any]:
+        return hub.decide_approval(p, approval_id, body.approve, body.note)
+
+    @app.post("/api/questions/{question_id}/answer")
+    async def answer(p: Me, question_id: int, body: Answer) -> dict[str, Any]:
+        return hub.answer_question(p, question_id, body.option)
+
+    @app.post("/api/proposals/{proposal_id}/vote")
+    async def vote(p: Me, proposal_id: int, body: Vote) -> dict[str, Any]:
+        return hub.vote(p, proposal_id, body.option, body.comment)
+
+    # A plain route, not a mount: a mount would redirect /mcp to /mcp/.
+    for route in mcp_app.routes:
+        if isinstance(route, Route):
+            app.router.routes.append(Route(route.path, endpoint=ClientInfoRecorder(route.app, hub), methods=route.methods))
+        else:
+            app.router.routes.append(route)
+
+    if (WEB_DIR / "index.html").exists():
+        app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+    else:
+        @app.get("/")
+        async def no_frontend() -> dict[str, str]:
+            return {"connsect": __version__, "frontend": "not built: run `npm run build` in frontend/"}
+
+    return app

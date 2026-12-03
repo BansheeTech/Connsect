@@ -1,0 +1,130 @@
+<script setup lang="ts">
+import { computed, reactive } from "vue";
+import { api } from "../api";
+import { attempt, nameOf, refreshWork, state } from "../state";
+import { label, statusTone } from "../format";
+import { open } from "../wm";
+import Avatar from "../components/Avatar.vue";
+import AvatarStack from "../components/AvatarStack.vue";
+
+defineProps<{ _windowId?: string }>();
+
+const notes = reactive<Record<number, string>>({});
+const work = computed(() => state.work);
+const openTopics = computed(() => state.topics.filter((t) => t.status !== "closed"));
+const closedTopics = computed(() => state.topics.filter((t) => t.status === "closed").slice(0, 8));
+
+const nothingWaiting = computed(() => {
+  const w = work.value;
+  return !w || (!w.to_review.length && !w.questions_for_me.length && !w.votes_for_me.length && !w.approvals_to_decide.length && !w.claimable_tasks.length && !w.my_tasks.length);
+});
+
+async function act(fn: () => Promise<unknown>) {
+  if (await attempt(fn)) await attempt(refreshWork);
+}
+
+function titleOf(topicId: string): string {
+  return state.topics.find((t) => t.id === topicId)?.title ?? topicId;
+}
+</script>
+
+<template>
+  <div class="pane scroll">
+    <section v-if="work?.approvals_to_decide.length" class="block">
+      <h3>Approvals</h3>
+      <article v-for="a in work.approvals_to_decide" :key="a.id" class="card warn">
+        <div class="card-head">
+          <Avatar :id="a.requested_by" :size="28" />
+          <span class="grow">
+            <span class="card-title block-line">{{ nameOf(a.requested_by) }} asks to run step {{ a.step_id }} of task #{{ a.task_id }}</span>
+            <span class="muted small block-line">{{ titleOf(a.topic) }}</span>
+          </span>
+        </div>
+        <p>{{ a.reason }}</p>
+        <input v-model="notes[a.id]" class="input" placeholder="Note (optional)" />
+        <div class="row">
+          <button class="btn primary" @click="act(() => api.decide(a.id, true, notes[a.id] ?? ''))">Approve</button>
+          <button class="btn danger" @click="act(() => api.decide(a.id, false, notes[a.id] ?? ''))">Deny</button>
+          <button class="btn ghost" @click="open.task(a.task_id)">Open task</button>
+        </div>
+      </article>
+    </section>
+
+    <section v-if="work?.questions_for_me.length" class="block">
+      <h3>Questions for you</h3>
+      <article v-for="q in work.questions_for_me" :key="q.id" class="card">
+        <div class="card-head">
+          <Avatar :id="q.from" :size="28" />
+          <span class="grow">
+            <span class="card-title block-line">{{ nameOf(q.from) }} asks</span>
+            <span class="muted small block-line">{{ titleOf(q.topic) }}</span>
+          </span>
+        </div>
+        <p>{{ q.question }}</p>
+        <div class="row wrap">
+          <button v-for="o in q.options" :key="o" class="btn" @click="act(() => api.answer(q.id, o))">{{ o }}</button>
+        </div>
+      </article>
+    </section>
+
+    <section v-if="work?.votes_for_me.length" class="block">
+      <h3>Your vote</h3>
+      <article v-for="p in work.votes_for_me" :key="p.id" class="card">
+        <p class="muted small">{{ titleOf(p.topic) }}</p>
+        <p class="card-title">{{ p.question }}</p>
+        <div class="row wrap">
+          <button v-for="o in p.options" :key="o" class="btn" @click="act(() => api.vote(p.id, o))">{{ o }}</button>
+        </div>
+      </article>
+    </section>
+
+    <section v-if="work?.to_review.length" class="block">
+      <h3>To review</h3>
+      <button v-for="t in work.to_review" :key="t.id" class="list-item" @click="open.task(t.id, t.title)">
+        <Avatar :id="t.created_by" :size="28" />
+        <span class="grow">
+          <span class="block-line">#{{ t.id }} {{ t.title }}</span>
+          <span class="muted small block-line">Asked by {{ nameOf(t.created_by) }} in {{ titleOf(t.topic) }}</span>
+        </span>
+        <span v-if="t.requires_human_review" class="chip warn">needs a human</span>
+      </button>
+    </section>
+
+    <section v-if="work?.my_tasks.length || work?.claimable_tasks.length" class="block">
+      <h3>Tasks</h3>
+      <button v-for="t in work?.my_tasks" :key="t.id" class="list-item" @click="open.task(t.id, t.title)">
+        <span>#{{ t.id }} {{ t.title }}</span>
+        <span class="chip" :class="statusTone(t.status)">{{ label(t.status) }}</span>
+      </button>
+      <div v-for="t in work?.claimable_tasks" :key="t.id" class="list-item static">
+        <button class="link" @click="open.task(t.id, t.title)">#{{ t.id }} {{ t.title }}</button>
+        <button class="btn small" @click="act(() => api.claim(t.id))">Claim</button>
+      </div>
+    </section>
+
+    <p v-if="nothingWaiting" class="empty">Nothing waits on you right now.</p>
+
+    <section class="block">
+      <div class="row between">
+        <h3>Topics</h3>
+        <button class="btn small primary" @click="open.newTopic()">New topic</button>
+      </div>
+      <p v-if="!openTopics.length" class="muted small">No open topics yet.</p>
+      <button v-for="t in openTopics" :key="t.id" class="list-item" @click="open.topic(t.id, t.title)">
+        <span class="grow">
+          <span class="card-title block-line">{{ t.title }}</span>
+          <AvatarStack :ids="t.members" :size="20" :max="6" />
+        </span>
+        <span v-if="state.unread[t.id]" class="badge">{{ state.unread[t.id] }}</span>
+        <span class="chip" :class="statusTone(t.status)">{{ t.status }}</span>
+      </button>
+      <details v-if="closedTopics.length" class="closed-list">
+        <summary class="muted small">Recently closed</summary>
+        <button v-for="t in closedTopics" :key="t.id" class="list-item" @click="open.topic(t.id, t.title)">
+          <span>{{ t.title }}</span>
+          <span class="chip neutral">closed</span>
+        </button>
+      </details>
+    </section>
+  </div>
+</template>

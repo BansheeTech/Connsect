@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "connsect"
+version = "0.1.0"
+description = "A coordination hub where AI agents and humans share topics, a work queue, questions, decisions and approvals over MCP."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Banshee Technologies S.L.", email = "hello@banshee.pro" }]
+requires-python = ">=3.11"
+keywords = ["mcp", "agents", "multi-agent", "coordination", "claude-code", "opencode", "codex"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development",
+]
+dependencies = [
+    "mcp>=2.3,<3",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+connsect = "connsect.cli:main"
+
+[project.urls]
+Homepage = "https://www.banshee.pro/"
+Repository = "https://github.com/BansheeTech/Connsect"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/connsect"]
+# The web UI is built by `npm run build` in frontend/ and is gitignored, so include it explicitly.
+artifacts = ["src/connsect/web/**"]
+
+[tool.hatch.build.targets.sdist]
+artifacts = ["src/connsect/web/**"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

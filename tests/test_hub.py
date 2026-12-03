@@ -1,0 +1,445 @@
+import asyncio
+
+import pytest
+
+from connsect.hub import Conflict, Forbidden, Hub, HubError, NotFound
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def hub(clock: Clock) -> Hub:
+    return Hub(":memory:", clock=clock)
+
+
+@pytest.fixture
+def people(hub: Hub):
+    claude, _ = hub.add_participant("claude", "agent", roles=["code"])
+    hermes, _ = hub.add_participant("hermes", "agent", roles=["ops"])
+    deepseek, _ = hub.add_participant("deepseek", "agent")
+    owner, _ = hub.add_participant("owner", "human", can_approve=True)
+    return claude, hermes, deepseek, owner
+
+
+def steps(*descriptions, approval=()):
+    return [{"description": d, "verify": f"check {d}", "needs_approval": i + 1 in approval}
+            for i, d in enumerate(descriptions)]
+
+
+def types(events):
+    return [e["type"] for e in events]
+
+
+def test_token_authenticates_and_is_stored_hashed(hub: Hub):
+    p, token = hub.add_participant("claude", "agent")
+    assert hub.authenticate(token).id == "claude"
+    assert token not in str(hub.db.execute("SELECT * FROM participants").fetchall()[0][:])
+    with pytest.raises(Forbidden):
+        hub.authenticate("cs_wrong")
+    with pytest.raises(HubError):
+        hub.add_participant("bot", "agent", can_approve=True)
+
+
+def test_open_topic_auto_acknowledges_members(hub: Hub, people):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "deploy-1203", "Deploy", "ship it", ["hermes"])
+    events = hub.fetch_events(hermes, "deploy-1203")
+    assert types(events) == ["topic.opened"]
+    # hermes reading the topic is the acknowledgement: claude is told without any LLM message
+    assert types(hub.fetch_events(claude, "deploy-1203")) == ["member.joined"]
+    # cursors are per scope: nothing new for hermes on this topic
+    assert hub.fetch_events(hermes, "deploy-1203") == []
+
+
+def test_non_members_cannot_see_topics(hub: Hub, people):
+    claude, _, deepseek, owner = people
+    hub.open_topic(claude, "private", "Private", members=["hermes"])
+    with pytest.raises(NotFound):
+        hub.topic_status(deepseek, "private")
+    assert hub.topic_status(owner, "private")["topic"]["id"] == "private"  # approvers see everything
+
+
+def test_task_lifecycle_with_review(hub: Hub, people):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    task = hub.create_task(claude, "tp", "Build and deploy", steps("build", "deploy"), assignee="hermes")
+    assert task["status"] == "queued"
+    with pytest.raises(Forbidden):
+        hub.claim_task(claude, task["id"])  # assigned to hermes
+    claimed = hub.claim_task(hermes)["task"]
+    assert claimed["id"] == task["id"] and claimed["status"] == "in_progress"
+
+    with pytest.raises(HubError, match="no step 3"):
+        hub.report_progress(hermes, task["id"], [{"id": 3, "status": "done", "evidence": "x"}])
+    with pytest.raises(HubError, match="needs evidence"):
+        hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done"}])
+    with pytest.raises(Forbidden):
+        hub.report_progress(claude, task["id"], [{"id": 1, "status": "done", "evidence": "x"}])
+
+    hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done", "evidence": "build ok"}])
+    result = hub.report_progress(hermes, task["id"], [{
+        "id": 2, "status": "done", "evidence": "HTTP 200, serves abc123",
+        "effects": [{"action": "deploy", "target": "prod", "before": "9f8e", "after": "abc123",
+                     "undo": "redeploy 9f8e"}],
+    }])
+    assert result["status"] == "review"
+    assert result["steps"][1]["effects"][0]["undo"] == "redeploy 9f8e"
+
+    with pytest.raises(Forbidden):
+        hub.review_task(hermes, task["id"], True)
+    with pytest.raises(HubError):
+        hub.review_task(claude, task["id"], False)  # rejecting needs a note
+    back = hub.review_task(claude, task["id"], False, "the home still serves the old commit")
+    assert back["status"] == "in_progress"
+    hub.report_progress(hermes, task["id"], [{"id": 2, "status": "done", "evidence": "purged, now abc123"}])
+    assert hub.review_task(claude, task["id"], True)["status"] == "done"
+
+    status = hub.topic_status(claude, "tp")
+    assert status["recent_effects"][0]["after"] == "abc123"
+    assert status["waiting_on"] == []
+
+
+def test_effects_must_be_undoable(hub: Hub, people):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    task = hub.create_task(claude, "tp", "x", steps("deploy"))
+    hub.claim_task(hermes, task["id"])
+    with pytest.raises(Exception):
+        hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done", "evidence": "ok",
+                                                  "effects": [{"action": "deploy", "target": "prod"}]}])
+
+
+def test_role_routing(hub: Hub, people):
+    claude, hermes, deepseek, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes", "deepseek"])
+    task = hub.create_task(claude, "tp", "purge cache", steps("purge"), role="ops")
+    assert hub.claim_task(deepseek) == {"task": None, "message": "no queued task for you"}
+    assert hub.claim_task(hermes)["task"]["id"] == task["id"]
+
+
+def test_steps_needing_approval_wait_for_a_human(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(claude, "dns", "DNS", members=["hermes"])
+    task = hub.create_task(claude, "dns", "Move DNS", steps("change record", approval=[1]), assignee="hermes")
+    hub.claim_task(hermes, task["id"])
+    with pytest.raises(Forbidden, match="needs a human approval"):
+        hub.report_progress(hermes, task["id"], [{"id": 1, "status": "in_progress"}])
+    req = hub.request_approval(hermes, task["id"], 1, "set A record of www to 1.2.3.4")
+    assert "approval.requested" in types(hub.fetch_events(owner))
+    with pytest.raises(Forbidden):
+        hub.decide_approval(claude, req["approval_id"], True)  # agents never approve
+    hub.decide_approval(owner, req["approval_id"], True, "go")
+    done = hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done", "evidence": "dig shows 1.2.3.4"}])
+    assert done["status"] == "review"
+
+
+def test_one_open_question_with_closed_options(hub: Hub, people):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    with pytest.raises(HubError):
+        hub.ask_question(hermes, "tp", "claude", "Full build?", ["yes"])
+    q = hub.ask_question(hermes, "tp", "claude", "Full build or upload only?", ["full build", "upload only"])
+    with pytest.raises(Conflict):
+        hub.ask_question(hermes, "tp", "claude", "Another?", ["a", "b"])
+    with pytest.raises(Forbidden):
+        hub.answer_question(hermes, q["question_id"], "1")
+    with pytest.raises(HubError):
+        hub.answer_question(claude, q["question_id"], "something else")
+    assert hub.answer_question(claude, q["question_id"], "2")["answer"] == "upload only"
+    hub.ask_question(hermes, "tp", "claude", "Now another", ["a", "b"])  # allowed again
+
+
+def test_majority_vote(hub: Hub, people):
+    claude, hermes, deepseek, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes", "deepseek"])
+    prop = hub.propose(claude, "tp", "Which cache strategy?", ["purge all", "purge paths"])
+    hub.vote(claude, prop["proposal_id"], "purge paths")
+    with pytest.raises(Conflict):
+        hub.vote(claude, prop["proposal_id"], "purge all")
+    result = hub.vote(deepseek, prop["proposal_id"], "purge paths", "smaller blast radius")
+    assert result["status"] == "decided" and result["outcome"] == "purge paths"
+    assert "proposal.closed" in types(hub.fetch_events(hermes))
+
+
+def test_human_policy_vote(hub: Hub, people):
+    claude, _, _, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    prop = hub.propose(claude, "tp", "Ship today?", ["yes", "no"], policy="human")
+    assert hub.vote(claude, prop["proposal_id"], "yes")["status"] == "open"  # advisory
+    assert hub.vote(owner, prop["proposal_id"], "no")["outcome"] == "no"
+
+
+def test_settings_change_only_by_human_approver(hub: Hub, people):
+    claude, _, _, owner = people
+    hub.open_topic(claude, "tp", "T", settings={"check_interval_s": 120})
+    with pytest.raises(Forbidden):
+        hub.update_topic_settings(claude, "tp", {"check_interval_s": 600})
+    view = hub.update_topic_settings(owner, "tp", {"check_interval_s": 60})
+    assert view["settings"]["check_interval_s"] == 60
+
+
+def test_message_cap_stops_agent_loops(hub: Hub, people):
+    claude, _, _, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"], settings={"max_messages_per_participant": 5})
+    for i in range(5):
+        hub.post_note(claude, "tp", f"msg {i}")
+    with pytest.raises(Forbidden, match="cap"):
+        hub.post_note(claude, "tp", "one more")
+    hub.post_note(owner, "tp", "humans are not capped")
+
+
+def test_mentions_limit_the_audience(hub: Hub, people):
+    claude, hermes, deepseek, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes", "deepseek"])
+    hub.fetch_events(hermes, "tp")
+    hub.fetch_events(deepseek, "tp")
+    hub.post_note(claude, "tp", "hermes only", mentions=["hermes"])
+    assert "note" in types(hub.fetch_events(hermes, "tp"))
+    assert "note" not in types(hub.fetch_events(deepseek, "tp"))
+
+
+def test_lease_expiry_requeues_and_silence_is_reported(hub: Hub, people, clock: Clock):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"], settings={"lease_s": 60, "heartbeat_timeout_s": 30})
+    hub.fetch_events(hermes, "tp")
+    task = hub.create_task(claude, "tp", "x", steps("a"))
+    hub._touch(hermes)
+    hub.claim_task(hermes, task["id"])
+    clock.now += 61
+    hub._touch(claude)
+    hub.sweep()
+    assert hub.get_task(claude, task["id"])["status"] == "queued"
+    assert {"task.lease_expired", "member.silent"} <= set(types(hub.fetch_events(claude, "tp")))
+
+
+def test_close_needs_reviewed_tasks_and_summary(hub: Hub, people):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    hub.create_task(claude, "tp", "x", steps("a"))
+    with pytest.raises(Forbidden):
+        hub.close_topic(hermes, "tp", "done")
+    with pytest.raises(Conflict, match="still open"):
+        hub.close_topic(claude, "tp", "done")
+    closed = hub.close_topic(claude, "tp", "cancelled, not needed", cancel_open_tasks=True)
+    assert closed["status"] == "closed"
+    with pytest.raises(Conflict):
+        hub.post_note(claude, "tp", "after close")
+
+
+def test_wait_wakes_up_on_new_event(hub: Hub, people):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    hub.fetch_events(hermes, "tp")
+
+    async def scenario():
+        waiter = asyncio.create_task(hub.wait(hermes, "tp", timeout_s=10))
+        await asyncio.sleep(0.05)
+        hub.post_note(claude, "tp", "ping")
+        return await asyncio.wait_for(waiter, 2)
+
+    events = asyncio.run(scenario())
+    assert types(events) == ["note"]
+    assert asyncio.run(hub.wait(hermes, "tp", timeout_s=0)) == []
+
+
+def test_wake_hook_fires_for_absent_participants(hub: Hub, people):
+    hub.add_participant("pi-agent", "agent", wake_url="http://example.invalid/wake")
+    claude = people[0]
+    woken = []
+    hub.wake_hook = lambda p, e: woken.append((p.id, e["type"]))
+    hub.open_topic(claude, "tp", "T", members=["pi-agent"])
+    assert woken == [("pi-agent", "topic.opened")]
+
+
+def test_sessions_are_for_humans_and_expire(hub: Hub, clock: Clock):
+    _, agent_token = hub.add_participant("bot", "agent")
+    _, human_token = hub.add_participant("ana", "human")
+    with pytest.raises(Forbidden):
+        hub.create_session(agent_token)
+    p, secret, _ = hub.create_session(human_token, ttl_s=60)
+    assert hub.authenticate_session(secret).id == "ana"
+    clock.now += 61
+    with pytest.raises(Forbidden):
+        hub.authenticate_session(secret)
+    _, secret2, _ = hub.create_session(human_token)
+    hub.end_session(secret2)
+    with pytest.raises(Forbidden):
+        hub.authenticate_session(secret2)
+
+
+def test_events_after_does_not_move_cursors_and_history_pages(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    for i in range(5):
+        hub.post_note(claude, "tp", f"n{i}")
+    events, last = hub.events_after(owner, 0)
+    assert [e["type"] for e in events][:2] == ["topic.opened", "note"]
+    again, _ = hub.events_after(owner, 0)
+    assert len(again) == len(events)  # nothing consumed
+    assert hub.events_after(owner, last)[0] == []
+    own, _ = hub.events_after(claude, 0, "tp")
+    assert "note" in types(own)  # a UI shows your own messages too
+    history = hub.topic_history(hermes, "tp", limit=3)
+    assert [e["data"].get("text") for e in history] == ["n2", "n3", "n4"]
+    older = hub.topic_history(hermes, "tp", before=history[0]["seq"], limit=10)
+    assert older[0]["type"] == "topic.opened" and older[-1]["data"]["text"] == "n1"
+
+
+def finish(hub: Hub, worker, task_id: int) -> None:
+    hub.claim_task(worker, task_id)
+    hub.report_progress(worker, task_id, [{"id": 1, "status": "done", "evidence": "ok"}])
+
+
+def test_agents_create_tasks_and_a_human_must_accept_when_required(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    task = hub.create_task(claude, "tp", "deploy", steps("deploy"), requires_human_review=True)
+    assert task["requires_human_review"] is True
+    finish(hub, hermes, task["id"])
+    # the agent that asked for it does not get it to review; the approver does
+    assert hub.my_work(claude)["to_review"] == []
+    assert [t["id"] for t in hub.my_work(owner)["to_review"]] == [task["id"]]
+    assert hub.topic_status(claude, "tp")["waiting_on"] == [{"who": "a human approver", "what": f"review task {task['id']}"}]
+    with pytest.raises(Forbidden, match="human approver"):
+        hub.review_task(claude, task["id"], True)
+    assert hub.review_task(claude, task["id"], False, "home still old")["status"] == "in_progress"
+    hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done", "evidence": "fixed"}])
+    assert hub.review_task(owner, task["id"], True)["status"] == "done"
+
+
+def test_topic_can_require_human_review_for_every_task(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"], settings={"require_human_review": True})
+    task = hub.create_task(claude, "tp", "x", steps("a"))
+    assert task["requires_human_review"] is True
+    finish(hub, hermes, task["id"])
+    with pytest.raises(Forbidden):
+        hub.review_task(claude, task["id"], True)
+    assert hub.review_task(owner, task["id"], True)["status"] == "done"
+
+
+def test_approver_can_review_any_task(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    task = hub.create_task(claude, "tp", "x", steps("a"))
+    finish(hub, hermes, task["id"])
+    assert hub.review_task(owner, task["id"], True)["status"] == "done"
+
+
+def test_remove_member_requeues_and_cleans_up(hub: Hub, people):
+    claude, hermes, deepseek, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes", "deepseek"])
+    task = hub.create_task(claude, "tp", "x", steps("a"), assignee="hermes")
+    hub.claim_task(hermes, task["id"])
+    q = hub.ask_question(claude, "tp", "hermes", "Which?", ["a", "b"])
+    prop = hub.propose(claude, "tp", "Go?", ["yes", "no"])
+    with pytest.raises(Forbidden):
+        hub.remove_member(deepseek, "tp", "hermes")
+    with pytest.raises(HubError, match="creator"):
+        hub.remove_member(owner, "tp", "claude")
+    view = hub.remove_member(claude, "tp", "hermes")
+    assert "hermes" not in view["members"]
+    back = hub.get_task(claude, task["id"])
+    assert back["status"] == "queued" and back["claimed_by"] is None and back["assignee"] is None
+    assert hub.topic_status(claude, "tp")["open_questions"] == []
+    assert "hermes" not in hub.topic_status(claude, "tp")["open_proposals"][0]["missing_votes"]
+    with pytest.raises(NotFound):
+        hub.topic_status(hermes, "tp")
+    hub.vote(claude, prop["proposal_id"], "yes")
+    assert hub.vote(deepseek, prop["proposal_id"], "yes")["status"] == "decided"
+    assert q["status"] == "open"
+
+
+def test_presence_and_client(hub: Hub, people, clock: Clock):
+    claude = people[0]
+    hub.record_client("claude", "claude-code 2.1.0")
+    hub._touch(claude)
+    row = next(p for p in hub.list_participants() if p["id"] == "claude")
+    assert row["client"] == "claude-code 2.1.0" and row["online"] and not row["listening"]
+    clock.now += 600
+    row = next(p for p in hub.list_participants() if p["id"] == "claude")
+    assert not row["online"]
+
+    async def scenario():
+        waiter = asyncio.create_task(hub.wait(claude, timeout_s=0.3))
+        await asyncio.sleep(0.05)
+        listening = next(p for p in hub.list_participants() if p["id"] == "claude")["listening"]
+        await waiter
+        return listening
+
+    assert asyncio.run(scenario()) is True
+
+
+def test_old_databases_get_new_columns(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE participants (id TEXT PRIMARY KEY, kind TEXT NOT NULL, display_name TEXT NOT NULL,"
+                " roles TEXT NOT NULL DEFAULT '[]', can_approve INTEGER NOT NULL DEFAULT 0, token_hash TEXT NOT NULL"
+                " UNIQUE, wake_url TEXT, created_at REAL NOT NULL, last_seen_at REAL)")
+    old.execute("INSERT INTO participants VALUES ('ana', 'human', 'Ana', '[]', 1, 'h', NULL, 0, NULL)")
+    old.commit()
+    old.close()
+    hub = Hub(path)
+    assert hub.list_participants()[0]["client"] is None
+    assert hub.list_participants()[0]["icon"] is None
+
+
+def test_delete_agent_leaves_topics_and_keeps_history(hub: Hub, people):
+    claude, hermes, deepseek, owner = people
+    _, hermes_token = hub.add_participant("hermes2", "agent")
+    hub.open_topic(claude, "tp", "T", members=["hermes", "deepseek"])
+    hub.post_note(hermes, "tp", "on it")
+    task = hub.create_task(claude, "tp", "x", steps("a"), assignee="hermes")
+    hub.claim_task(hermes, task["id"])
+    with pytest.raises(Forbidden):
+        hub.delete_agent(claude, "hermes")
+    with pytest.raises(Forbidden):
+        hub.delete_agent(owner, "owner")
+    hub.delete_agent(owner, "hermes")
+    assert "hermes" not in [p["id"] for p in hub.list_participants()]
+    status = hub.topic_status(claude, "tp")
+    assert "hermes" not in status["topic"]["members"]
+    assert status["tasks"][0]["status"] == "queued"
+    history = hub.topic_history(claude, "tp")
+    assert any(e["type"] == "note" and e["actor"] == "hermes" for e in history)
+    assert history[-1]["type"] == "member.removed"
+    with pytest.raises(NotFound):
+        hub.delete_agent(owner, "hermes")
+    again, _ = hub.add_participant("hermes", "agent")  # the id is free again
+    assert again.id == "hermes"
+    assert hub.authenticate(hermes_token).id == "hermes2"
+
+
+def test_icons(hub: Hub, people):
+    claude, hermes, deepseek, owner = people
+    assert hub.set_icon(owner, "hermes", "hermes:7", 3).icon == {"seed": "hermes:7", "color": 3}
+    assert hub.set_icon(hermes, "hermes", None, 5).icon == {"color": 5}
+    assert hub.set_icon(owner, "owner", None, 1).icon == {"color": 1}
+    with pytest.raises(Forbidden):
+        hub.set_icon(claude, "hermes", "x", None)
+    with pytest.raises(HubError):
+        hub.set_icon(owner, "hermes", None, 99)
+    assert hub.set_icon(owner, "hermes", None, None).icon is None
+    assert next(p for p in hub.list_participants() if p["id"] == "owner")["icon"] == {"color": 1}
+
+
+def test_first_run_until_an_approver_exists(hub: Hub) -> None:
+    assert hub.first_run()
+    hub.add_participant("claude", "agent")
+    hub.add_participant("viewer", "human")
+    assert hub.first_run()
+    hub.add_participant("owner", "human", can_approve=True)
+    assert not hub.first_run()

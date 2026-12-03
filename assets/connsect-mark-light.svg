@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="1024" height="1024">
+  <title>Connsect</title>
+  <rect width="40" height="40" rx="11" fill="#f3f5f7"/>
+  <path fill="#141a22" d="M12.8 8H27.2V12.8H12.8ZM8 12.8H12.8V17.6H8ZM27.2 12.8H32V17.6H27.2ZM8 17.6H32V27.2H8ZM8 27.2H17.6V32H8ZM22.4 27.2H32V32H22.4Z"/>
+</svg>

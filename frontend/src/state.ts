@@ -1,0 +1,170 @@
+// One long-poll loop per tab, in `after` mode, so tabs never steal each other's events.
+
+import { reactive } from "vue";
+import { api, ApiError, type HubEvent, type MyWork, type Participant, type Topic } from "./api";
+import { focusedTopic } from "./wm";
+
+export const state = reactive({
+  me: null as Participant | null,
+  booting: true,
+  online: true,
+  work: null as MyWork | null,
+  participants: [] as Participant[],
+  topics: [] as Topic[],
+  timelines: {} as Record<string, HubEvent[]>,
+  version: {} as Record<string, number>,
+  unread: {} as Record<string, number>,
+  toast: "",
+  toastKind: "error" as "error" | "done",
+  sourceUrl: "",
+  firstRun: false,
+  docker: false,
+});
+
+export async function loadHealth() {
+  try {
+    const res = await fetch("/health");
+    const health = await res.json();
+    state.sourceUrl = health.source_url ?? "";
+    state.firstRun = Boolean(health.first_run);
+    state.docker = Boolean(health.docker);
+  } catch {
+    /* keep the defaults */
+  }
+}
+
+let feedAbort: AbortController | null = null;
+let workTimer: number | undefined;
+let topicsTimer: number | undefined;
+
+export function toast(message: string, kind: "error" | "done" = "error") {
+  state.toast = message;
+  state.toastKind = kind;
+  window.setTimeout(() => {
+    if (state.toast === message) state.toast = "";
+  }, 5000);
+}
+
+export async function attempt(fn: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await fn();
+    return true;
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e));
+    return false;
+  }
+}
+
+export async function boot() {
+  state.booting = true;
+  try {
+    const work = await api.me();
+    state.me = work.me;
+    state.work = work;
+    await Promise.all([refreshTopics(), refreshParticipants()]);
+    startFeed(work.head_seq);
+    startPresence();
+  } catch (e) {
+    state.me = null;
+    if (!(e instanceof ApiError && e.status === 403)) toast(String(e));
+  } finally {
+    state.booting = false;
+  }
+}
+
+export async function signIn(token: string) {
+  await api.signIn(token);
+  await boot();
+}
+
+export async function signOut() {
+  feedAbort?.abort();
+  window.clearInterval(presenceTimer);
+  await attempt(() => api.signOut());
+  state.me = null;
+  state.work = null;
+  state.timelines = {};
+}
+
+export async function refreshTopics() {
+  state.topics = await api.topics(true);
+}
+
+export async function refreshParticipants() {
+  state.participants = await api.participants();
+}
+
+let presenceTimer: number | undefined;
+
+// Presence changes without events, so it is polled.
+function startPresence() {
+  window.clearInterval(presenceTimer);
+  presenceTimer = window.setInterval(() => {
+    if (state.me && !document.hidden) void refreshParticipants().catch(() => {});
+  }, 15000);
+}
+
+export function participant(id: string): Participant | undefined {
+  return state.participants.find((p) => p.id === id) ?? (state.me?.id === id ? state.me : undefined);
+}
+
+export function nameOf(id: string, you = false): string {
+  if (you && id === state.me?.id) return "You";
+  return participant(id)?.display_name ?? id;
+}
+
+export async function refreshWork() {
+  state.work = await api.me();
+}
+
+export function topicById(id: string): Topic | undefined {
+  return state.topics.find((t) => t.id === id);
+}
+
+export async function loadTimeline(topicId: string) {
+  state.timelines[topicId] = await api.history(topicId);
+}
+
+function later(timer: number | undefined, fn: () => void, ms: number): number {
+  window.clearTimeout(timer);
+  return window.setTimeout(fn, ms);
+}
+
+function apply(event: HubEvent) {
+  const topic = event.topic;
+  if (topic) {
+    const timeline = state.timelines[topic];
+    if (timeline && !timeline.some((e) => e.seq === event.seq)) timeline.push(event);
+    state.version[topic] = (state.version[topic] ?? 0) + 1;
+    if (event.actor !== state.me?.id && focusedTopic() !== topic && event.type !== "member.joined") {
+      state.unread[topic] = (state.unread[topic] ?? 0) + 1;
+    }
+  }
+  if (event.type.startsWith("topic.") || event.type.startsWith("member.")) {
+    topicsTimer = later(topicsTimer, () => void refreshTopics().catch(() => {}), 300);
+  }
+  workTimer = later(workTimer, () => void refreshWork().catch(() => {}), 300);
+}
+
+async function startFeed(after: number) {
+  feedAbort?.abort();
+  const abort = new AbortController();
+  feedAbort = abort;
+  let cursor = after;
+  while (!abort.signal.aborted) {
+    try {
+      const res = await api.events(cursor, 25, abort.signal);
+      state.online = true;
+      cursor = Math.max(cursor, res.last_seq);
+      res.events.forEach(apply);
+    } catch (e) {
+      if (abort.signal.aborted) return;
+      if (e instanceof ApiError && e.status === 403) {
+        state.me = null;
+        return;
+      }
+      state.online = false;
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+}

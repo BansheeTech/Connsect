@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.DS_Store
+*.db
+*.db-wal
+*.db-shm
+connsect-data/
+node_modules/
+src/connsect/web/

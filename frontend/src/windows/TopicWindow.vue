@@ -1,0 +1,302 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { api, type HubEvent, type TopicStatus } from "../api";
+import { attempt, loadTimeline, nameOf, participant, refreshParticipants, refreshTopics, refreshWork, state } from "../state";
+import { clientLabel, clock, describe, label, mentionsIn, statusTone, time } from "../format";
+import { open, wm } from "../wm";
+import ParticipantPicker from "../components/ParticipantPicker.vue";
+import Avatar from "../components/Avatar.vue";
+import AvatarStack from "../components/AvatarStack.vue";
+
+const props = defineProps<{ topicId: string; _windowId?: string }>();
+
+const status = ref<TopicStatus | null>(null);
+const loading = ref(true);
+const draft = ref("");
+const sending = ref(false);
+const timelineEl = ref<HTMLElement | null>(null);
+const approvalNotes = reactive<Record<number, string>>({});
+
+const me = computed(() => state.me!);
+const topic = computed(() => status.value?.topic);
+const events = computed<HubEvent[]>(() => state.timelines[props.topicId] ?? []);
+const members = computed(() => topic.value?.members ?? []);
+const closed = computed(() => topic.value?.status === "closed");
+const canClose = computed(() => !!topic.value && !closed.value && (topic.value.created_by === me.value.id || me.value.can_approve));
+const kindOf = (id: string) => participant(id)?.kind ?? "agent";
+
+function continues(i: number): boolean {
+  const e = events.value[i];
+  const prev = events.value[i - 1];
+  return !!prev && prev.type === "note" && e.type === "note" && prev.actor === e.actor && Date.parse(e.at) - Date.parse(prev.at) < 5 * 60_000;
+}
+
+async function refresh() {
+  status.value = await api.topic(props.topicId);
+  if (props._windowId && status.value) wm.updateWindowTitle(props._windowId, status.value.topic.title);
+}
+
+function scrollToEnd(force = false) {
+  const el = timelineEl.value;
+  if (!el) return;
+  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  if (force || nearBottom) nextTick(() => (el.scrollTop = el.scrollHeight));
+}
+
+onMounted(async () => {
+  await attempt(() => Promise.all([loadTimeline(props.topicId), refresh()]));
+  loading.value = false;
+  state.unread[props.topicId] = 0;
+  await nextTick();
+  scrollToEnd(true);
+});
+
+let timer: number | undefined;
+watch(
+  () => state.version[props.topicId],
+  () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void refresh().catch(() => {}), 250);
+  },
+);
+watch(() => events.value.length, () => scrollToEnd());
+
+async function send() {
+  const text = draft.value.trim();
+  if (!text || sending.value) return;
+  sending.value = true;
+  if (await attempt(() => api.note(props.topicId, text, mentionsIn(text, members.value)))) draft.value = "";
+  sending.value = false;
+  scrollToEnd(true);
+}
+
+function onKey(e: KeyboardEvent) {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    void send();
+  }
+}
+
+async function act(fn: () => Promise<unknown>) {
+  if (await attempt(fn)) {
+    await attempt(refresh);
+    await attempt(refreshWork);
+  }
+}
+
+const canVote = (p: TopicStatus["open_proposals"][number]) =>
+  p.missing_votes.includes(me.value.id) || (p.policy === "human" && me.value.can_approve && !(me.value.id in p.votes));
+
+type Member = TopicStatus["members"][number];
+
+function memberDetails(m: Member): string {
+  const presence =
+    m.kind === "human"
+      ? "person"
+      : !m.joined
+        ? m.online
+          ? "connected, has not opened the topic yet"
+          : "not joined yet"
+        : m.listening
+          ? "waiting for work"
+          : m.silent
+            ? `silent since ${time(m.last_seen)}`
+            : m.online
+              ? `active ${time(m.last_seen)}`
+              : `last seen ${time(m.last_seen)}`;
+  return [clientLabel(m.client), presence].filter(Boolean).join(" · ");
+}
+
+const canManage = computed(() => !!topic.value && !closed.value && (topic.value.created_by === me.value.id || me.value.can_approve));
+const adding = ref(false);
+const toAdd = ref<string[]>([]);
+
+async function addMembers() {
+  for (const id of toAdd.value) if (!(await attempt(() => api.addMember(props.topicId, id)))) break;
+  toAdd.value = [];
+  adding.value = false;
+  await attempt(refresh);
+  await attempt(refreshTopics);
+}
+
+async function removeMember(id: string) {
+  if (!window.confirm(`Remove ${id} from this topic? Its claimed tasks go back to the queue.`)) return;
+  await act(() => api.removeMember(props.topicId, id));
+  await attempt(refreshTopics);
+}
+
+watch(adding, (on) => {
+  if (on) void refreshParticipants().catch(() => {});
+});
+</script>
+
+<template>
+  <div class="topic">
+    <header class="topic-head">
+      <div class="grow">
+        <div class="row">
+          <h2>{{ topic?.title ?? topicId }}</h2>
+          <span v-if="topic" class="chip" :class="statusTone(topic.status)">{{ topic.status }}</span>
+        </div>
+        <p v-if="topic?.goal" class="muted">{{ topic.goal }}</p>
+      </div>
+      <AvatarStack v-if="members.length" :ids="members" :size="26" :max="6" />
+      <div v-if="!closed" class="row">
+        <button class="btn" @click="open.newTask(topicId)">New task</button>
+        <button class="btn" @click="open.propose(topicId)">Propose</button>
+        <button v-if="canClose" class="btn ghost" @click="open.closeTopic(topicId)">Close…</button>
+      </div>
+    </header>
+
+    <div class="topic-body">
+      <section class="timeline-col">
+        <ol ref="timelineEl" class="timeline">
+          <li v-if="loading" class="empty">Loading…</li>
+          <template v-for="(e, i) in events" :key="e.seq">
+            <li v-if="e.type === 'note'" class="ev" :class="{ cont: continues(i), mine: e.actor === me.id }">
+              <div class="ev-mark"><Avatar v-if="!continues(i)" :id="e.actor" :size="32" /></div>
+              <div>
+                <div v-if="!continues(i)" class="ev-head">
+                  <span class="ev-name">{{ nameOf(e.actor) }}</span>
+                  <span v-if="e.data.mentions?.length" class="ev-to">to {{ e.data.mentions.map((m: string) => nameOf(m)).join(", ") }}</span>
+                  <time class="ev-time" :title="e.at">{{ clock(e.at) }}</time>
+                </div>
+                <p class="note-text" :class="kindOf(e.actor) === 'human' ? 'voice-human' : 'voice-agent'">{{ e.data.text }}</p>
+              </div>
+            </li>
+            <li v-else class="ev-sys" :class="describe(e).tone">
+              <div class="ev-mark"><Avatar :id="e.actor" :size="18" :presence="false" /></div>
+              <div>
+                <span v-if="e.actor !== 'hub'" class="actor">{{ nameOf(e.actor) }}</span>
+                {{ " " }}<span class="ev-text">{{ describe(e).text }}</span>
+                <template v-if="describe(e).taskId">
+                  {{ " " }}<button class="link small" @click="open.task(describe(e).taskId!)">Open task</button>
+                </template>
+                <pre v-if="describe(e).detail" class="detail">{{ describe(e).detail }}</pre>
+              </div>
+              <time class="ev-time" :title="e.at">{{ clock(e.at) }}</time>
+            </li>
+          </template>
+        </ol>
+        <form v-if="!closed" class="composer" @submit.prevent="send">
+          <textarea v-model="draft" rows="2" placeholder="Write a note. Use @member to address someone. Enter sends, Shift+Enter breaks the line." @keydown="onKey" />
+          <button class="btn primary" :disabled="sending || !draft.trim()">Send</button>
+        </form>
+        <div v-else class="closed-banner">
+          <b>Closed</b> <span class="muted">{{ time(topic?.closed_at) }}</span>
+          <p>{{ topic?.close_summary }}</p>
+        </div>
+      </section>
+
+      <aside v-if="status" class="side scroll">
+        <section v-if="status.waiting_on.length" class="block">
+          <h4>Waiting on</h4>
+          <p v-for="(w, i) in status.waiting_on" :key="i" class="waiting">
+            <Avatar v-if="participant(w.who)" :id="w.who" :size="20" />
+            <span><b>{{ nameOf(w.who, true) }}</b> to {{ w.what }}</span>
+          </p>
+        </section>
+
+        <section v-if="status.pending_approvals.length" class="block">
+          <h4>Approvals</h4>
+          <article v-for="a in status.pending_approvals" :key="a.id" class="card warn">
+            <p class="card-head small"><Avatar :id="a.requested_by" :size="20" /><span><b>{{ nameOf(a.requested_by) }}</b> asks for step {{ a.step_id }} of task #{{ a.task_id }}</span></p>
+            <p class="small">{{ a.reason }}</p>
+            <template v-if="me.can_approve">
+              <input v-model="approvalNotes[a.id]" class="input small" placeholder="Note (optional)" />
+              <div class="row">
+                <button class="btn small primary" @click="act(() => api.decide(a.id, true, approvalNotes[a.id] ?? ''))">Approve</button>
+                <button class="btn small danger" @click="act(() => api.decide(a.id, false, approvalNotes[a.id] ?? ''))">Deny</button>
+              </div>
+            </template>
+          </article>
+        </section>
+
+        <section v-if="status.open_questions.length" class="block">
+          <h4>Questions</h4>
+          <article v-for="q in status.open_questions" :key="q.id" class="card">
+            <p class="card-head small"><Avatar :id="q.from" :size="20" /><span><b>{{ nameOf(q.from) }}</b> asks {{ q.to === me.id ? "you" : nameOf(q.to) }}</span></p>
+            <p class="small">{{ q.question }}</p>
+            <div v-if="q.to === me.id" class="row wrap">
+              <button v-for="o in q.options" :key="o" class="btn small" @click="act(() => api.answer(q.id, o))">{{ o }}</button>
+            </div>
+            <p v-else class="muted small">{{ q.options.join(" · ") }}</p>
+          </article>
+        </section>
+
+        <section v-if="status.open_proposals.length" class="block">
+          <h4>Proposals</h4>
+          <article v-for="p in status.open_proposals" :key="p.id" class="card">
+            <p class="small">{{ p.question }} <span class="muted">({{ p.policy }})</span></p>
+            <p v-for="(o, who) in p.votes" :key="who" class="card-head small"><Avatar :id="String(who)" :size="18" :presence="false" /><span class="muted">{{ o }}</span></p>
+            <div v-if="canVote(p)" class="row wrap">
+              <button v-for="o in p.options" :key="o" class="btn small" @click="act(() => api.vote(p.id, o))">{{ o }}</button>
+            </div>
+            <p v-else-if="p.missing_votes.length" class="muted small">Waiting for {{ p.missing_votes.map((id) => nameOf(id)).join(", ") }}</p>
+          </article>
+        </section>
+
+        <section class="block">
+          <h4>Tasks</h4>
+          <p v-if="!status.tasks.length" class="muted small">No tasks yet.</p>
+          <button v-for="t in status.tasks" :key="t.id" class="list-item compact" @click="open.task(t.id, t.title)">
+            <Avatar v-if="t.claimed_by" :id="t.claimed_by" :size="22" :presence="false" />
+            <span class="grow">
+              <span class="small block-line">#{{ t.id }} {{ t.title }}</span>
+              <span class="row task-meta">
+                <span class="steps">
+                  <span v-for="s in t.steps" :key="s.id" class="step-pip" :class="statusTone(s.status)" :title="`step ${s.id}: ${label(s.status)}`" />
+                </span>
+                <span class="chip" :class="statusTone(t.status)">{{ label(t.status) }}</span>
+                <span v-if="t.requires_human_review && t.status === 'review'" class="chip warn" title="A human approver must accept it">needs a human</span>
+              </span>
+            </span>
+          </button>
+        </section>
+
+        <section class="block">
+          <div class="row between">
+            <h4>Members</h4>
+            <button v-if="canManage" class="link small" @click="adding = !adding">{{ adding ? "Done" : "Add people" }}</button>
+          </div>
+          <div v-for="m in status.members" :key="m.id" class="member-row small">
+            <Avatar :id="m.id" :size="30" presence />
+            <span class="grow">
+              <b>{{ m.display_name }}</b>
+              <span class="muted block-line">{{ memberDetails(m) }}</span>
+            </span>
+            <button
+              v-if="canManage && m.id !== topic?.created_by"
+              class="link small remove"
+              :title="`Remove ${m.id} from this topic`"
+              @click="removeMember(m.id)"
+            >
+              remove
+            </button>
+          </div>
+          <div v-if="adding" class="card">
+            <ParticipantPicker v-model="toAdd" :exclude="members" />
+            <button class="btn small primary" :disabled="!toAdd.length" @click="addMembers">Add {{ toAdd.length || "" }}</button>
+          </div>
+        </section>
+
+        <section v-if="status.recent_effects.length" class="block">
+          <h4>Recent effects</h4>
+          <div v-for="f in status.recent_effects" :key="f.seq" class="effect small">
+            <b>{{ f.action }}</b> · {{ f.target }}
+            <div class="mono muted">{{ f.before || "?" }} → {{ f.after || "?" }}</div>
+            <div class="muted">undo: {{ f.undo }}</div>
+          </div>
+        </section>
+
+        <section v-if="topic" class="block">
+          <details>
+            <summary class="muted small">Session settings</summary>
+            <p v-for="(v, k) in topic.settings" :key="k" class="small mono">{{ k }}: {{ v }}</p>
+            <p class="muted small">Only a human approver can change them.</p>
+          </details>
+        </section>
+      </aside>
+    </div>
+  </div>
+</template>

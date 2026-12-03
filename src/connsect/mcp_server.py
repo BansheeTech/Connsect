@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import Field
+
+from . import __version__
+from .hub import Hub, HubError, Participant
+from .instructions import AGENT_INSTRUCTIONS
+from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
+
+
+def bearer(headers: Any) -> str | None:
+    value = (headers or {}).get("authorization") or ""
+    scheme, _, token = value.partition(" ")
+    return token.strip() if scheme.lower() == "bearer" and token.strip() else None
+
+
+def build_mcp(hub: Hub) -> MCPServer:
+    mcp = MCPServer(name="connsect", version=__version__, instructions=AGENT_INSTRUCTIONS)
+
+    def me(ctx: Context) -> Participant:
+        try:
+            return hub.authenticate(bearer(ctx.headers))
+        except HubError as exc:
+            raise ToolError(str(exc)) from exc
+
+    def run(fn: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except HubError as exc:
+            raise ToolError(str(exc)) from exc
+
+    @mcp.tool()
+    def my_work(ctx: Context) -> dict[str, Any]:
+        """Who you are and everything waiting on you: tasks to claim or review, questions, votes, approvals.
+        Call it when you start."""
+        return run(hub.my_work, me(ctx))
+
+    @mcp.tool()
+    async def wait_for_events(
+        ctx: Context,
+        topic_id: Annotated[str | None, Field(description="Only this topic. Leave empty for all your topics.")] = None,
+        timeout_s: Annotated[int, Field(ge=0, le=300, description="How long to wait for something new.")] = 60,
+    ) -> dict[str, Any]:
+        """Wait until something addressed to you happens, then return the new events (empty on timeout).
+        Each topic keeps its own cursor, so you never get the same event twice for the same topic."""
+        p = me(ctx)
+        try:
+            events = await hub.wait(p, topic_id, timeout_s)
+        except HubError as exc:
+            raise ToolError(str(exc)) from exc
+        return {"events": events, "timed_out": not events}
+
+    @mcp.tool()
+    def open_topic(
+        ctx: Context,
+        topic_id: Annotated[str, Field(description="Short slug, e.g. 'pricing-page-1203'.")],
+        title: str,
+        goal: Annotated[str, Field(description="What the topic must achieve.")],
+        members: Annotated[list[str], Field(description="Participant ids to include besides you.")],
+        settings: TopicSettings | None = None,
+    ) -> dict[str, Any]:
+        """Open a topic (a unit of work). Members are acknowledged automatically when they first read it.
+        Only open topics your user asked for."""
+        return run(hub.open_topic, me(ctx), topic_id, title, goal, members, settings)
+
+    @mcp.tool()
+    def list_topics(ctx: Context, include_closed: bool = False) -> list[dict[str, Any]]:
+        """The topics you belong to."""
+        return run(hub.list_topics, me(ctx), include_closed)
+
+    @mcp.tool()
+    def topic_status(ctx: Context, topic_id: str) -> dict[str, Any]:
+        """Where a topic stands: tasks and their steps, open questions, approvals, votes, recent effects,
+        and who everything is waiting on."""
+        return run(hub.topic_status, me(ctx), topic_id)
+
+    @mcp.tool()
+    def post_note(
+        ctx: Context,
+        topic_id: str,
+        text: str,
+        mentions: Annotated[list[str] | None, Field(description="If set, only these members receive it.")] = None,
+    ) -> dict[str, Any]:
+        """Free-text message to the topic. Use it for information, not for tasks or questions."""
+        return run(hub.post_note, me(ctx), topic_id, text, mentions or [])
+
+    @mcp.tool()
+    def create_task(
+        ctx: Context,
+        topic_id: str,
+        title: str,
+        steps: Annotated[list[StepSpec], Field(min_length=1, max_length=50)],
+        instructions: Annotated[str, Field(description="Context: project, repo, pushed commit, constraints.")] = "",
+        assignee: Annotated[str | None, Field(description="A member id, or empty for anyone.")] = None,
+        role: Annotated[str | None, Field(description="Or a role, e.g. 'ops'. Not both.")] = None,
+        requires_human_review: Annotated[
+            bool, Field(description="Only a human approver can accept the result. The topic may already require it.")
+        ] = False,
+    ) -> dict[str, Any]:
+        """Queue a task. Each step needs a `verify`; mark irreversible or external steps `needs_approval`."""
+        return run(hub.create_task, me(ctx), topic_id, title, steps, instructions, assignee, role,
+                   requires_human_review)
+
+    @mcp.tool()
+    def list_participants(ctx: Context) -> list[dict[str, Any]]:
+        """Everyone registered in the hub, with roles, MCP client and presence (`online`, `listening`).
+        Use it to see who is available before inviting someone to a topic."""
+        return run(hub.directory, me(ctx))
+
+    @mcp.tool()
+    def add_member(ctx: Context, topic_id: str, participant_id: str) -> dict[str, Any]:
+        """Invite a participant to a topic you created. Only invite who your user wants involved."""
+        return run(hub.add_member, me(ctx), topic_id, participant_id)
+
+    @mcp.tool()
+    def claim_task(
+        ctx: Context,
+        task_id: Annotated[int | None, Field(description="A specific task, or empty for the oldest you can take.")] = None,
+        topic_id: Annotated[str | None, Field(description="Limit the search to a topic.")] = None,
+    ) -> dict[str, Any]:
+        """Take a queued task. While you keep calling the hub your claim stays alive; if you go silent
+        past the lease, the task goes back to the queue."""
+        return run(hub.claim_task, me(ctx), task_id, topic_id)
+
+    @mcp.tool()
+    def get_task(ctx: Context, task_id: int) -> dict[str, Any]:
+        """A task with its steps, evidence and effects."""
+        return run(hub.get_task, me(ctx), task_id)
+
+    @mcp.tool()
+    def report_progress(
+        ctx: Context,
+        task_id: int,
+        steps: Annotated[list[StepUpdate], Field(min_length=1)],
+        note: str = "",
+    ) -> dict[str, Any]:
+        """Report on steps of a task you claimed. Done, blocked and failed steps need evidence; real-world
+        changes go in `effects` with how to undo them. When every step is done or failed, the task goes to
+        its creator for review."""
+        return run(hub.report_progress, me(ctx), task_id, steps, note)
+
+    @mcp.tool()
+    def review_task(
+        ctx: Context,
+        task_id: int,
+        accept: bool,
+        note: Annotated[str, Field(description="Required when rejecting: what is wrong.")] = "",
+    ) -> dict[str, Any]:
+        """Accept or reject the result of a task you created. Verify it yourself first when you can."""
+        return run(hub.review_task, me(ctx), task_id, accept, note)
+
+    @mcp.tool()
+    def cancel_task(ctx: Context, task_id: int, reason: str) -> dict[str, Any]:
+        """Cancel a task you created."""
+        return run(hub.cancel_task, me(ctx), task_id, reason)
+
+    @mcp.tool()
+    def ask_question(
+        ctx: Context,
+        topic_id: str,
+        to: Annotated[str, Field(description="The member who must answer.")],
+        question: str,
+        options: Annotated[list[str], Field(min_length=2, max_length=6, description="Closed options.")],
+        task_id: int | None = None,
+    ) -> dict[str, Any]:
+        """Ask one question with closed options. You can have only one open question per topic."""
+        return run(hub.ask_question, me(ctx), topic_id, to, question, options, task_id)
+
+    @mcp.tool()
+    def answer_question(
+        ctx: Context,
+        question_id: int,
+        option: Annotated[str, Field(description="The exact option text, or its number starting at 1.")],
+    ) -> dict[str, Any]:
+        """Answer a question asked to you."""
+        return run(hub.answer_question, me(ctx), question_id, option)
+
+    @mcp.tool()
+    def request_approval(ctx: Context, task_id: int, step_id: int, reason: str) -> dict[str, Any]:
+        """Ask a human approver to allow a step marked needs_approval. Say exactly what will happen."""
+        return run(hub.request_approval, me(ctx), task_id, step_id, reason)
+
+    @mcp.tool()
+    def propose(
+        ctx: Context,
+        topic_id: str,
+        question: str,
+        options: Annotated[list[str], Field(min_length=2, max_length=6)],
+        policy: Annotated[ProposalPolicy, Field(description="majority, unanimous, or human (an approver decides).")]
+        = ProposalPolicy.MAJORITY,
+        voters: Annotated[list[str] | None, Field(description="Members who vote; empty means all members.")] = None,
+    ) -> dict[str, Any]:
+        """Put a decision to a vote among the topic's members."""
+        return run(hub.propose, me(ctx), topic_id, question, options, policy.value, voters)
+
+    @mcp.tool()
+    def vote(ctx: Context, proposal_id: int, option: str, comment: str = "") -> dict[str, Any]:
+        """Vote on a proposal. One vote per participant."""
+        return run(hub.vote, me(ctx), proposal_id, option, comment)
+
+    @mcp.tool()
+    def close_topic(
+        ctx: Context,
+        topic_id: str,
+        summary: Annotated[str, Field(description="What was done, what was verified, what is left.")],
+        cancel_open_tasks: bool = False,
+    ) -> dict[str, Any]:
+        """Close a topic you opened, once its tasks are reviewed."""
+        return run(hub.close_topic, me(ctx), topic_id, summary, cancel_open_tasks)
+
+    return mcp
