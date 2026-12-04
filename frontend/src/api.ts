@@ -32,6 +32,7 @@ export interface TopicSettings {
   max_duration_s: number;
   max_messages_per_participant: number;
   require_human_review: boolean;
+  keep_listening: boolean;
 }
 
 export interface Topic {

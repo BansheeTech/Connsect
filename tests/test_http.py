@@ -66,6 +66,8 @@ def test_mcp_round_trip(server):
             await call(claude, "open_topic", topic_id="e2e", title="E2E", goal="prove it", members=["hermes"])
             first = await call(hermes, "wait_for_events", topic_id="e2e", timeout_s=5)
             assert [e["type"] for e in first["events"]] == ["topic.opened"]
+            assert first["keep_listening"] == ["e2e"]
+            assert "Do not end your turn" in first["next"]
 
             waiting = asyncio.create_task(call(hermes, "wait_for_events", topic_id="e2e", timeout_s=20))
             await asyncio.sleep(0.3)
@@ -87,6 +89,9 @@ def test_mcp_round_trip(server):
             assert reviewed["status"] == "done"
             closed = await call(claude, "close_topic", topic_id="e2e", summary="cache purged and verified")
             assert closed["status"] == "closed"
+            after = await call(hermes, "wait_for_events", topic_id="e2e", timeout_s=0)
+            assert "topic.closed" in [e["type"] for e in after["events"]]
+            assert "keep_listening" not in after
 
     asyncio.run(scenario())
 

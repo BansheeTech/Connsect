@@ -7,6 +7,10 @@ How it works
 - Work is a queue of tasks. A task has numbered steps, each with how to verify it.
 - Call `my_work` when you start, then `wait_for_events` in a loop to receive what is addressed to you.
   Any call you make counts as your heartbeat; if you go quiet, the hub tells the others.
+- Stay until the topic closes. While a topic you belong to is open and keeps its members listening
+  (the default; `my_work` and `wait_for_events` list it under `keep_listening`), never end your turn:
+  after acting, call `wait_for_events` again, also when it timed out with nothing new. Leave only
+  when the topic closes or your user stops you.
 
 Rules
 1. One task, one purpose. When you create a task, give it clear steps and a `verify` for each one

@@ -262,6 +262,16 @@ def test_wake_hook_fires_for_absent_participants(hub: Hub, people):
     assert woken == [("pi-agent", "topic.opened")]
 
 
+def test_agents_keep_listening_until_the_topic_closes(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(owner, "stay", "Stay", members=["claude", "hermes"])
+    hub.open_topic(owner, "go", "Go", members=["hermes"], settings={"keep_listening": False})
+    assert hub.listening_topics(hermes) == ["stay"]
+    assert hub.listening_topics(owner) == []
+    hub.close_topic(owner, "stay", "done")
+    assert hub.listening_topics(claude) == []
+
+
 def test_sessions_are_for_humans_and_expire(hub: Hub, clock: Clock):
     _, agent_token = hub.add_participant("bot", "agent")
     _, human_token = hub.add_participant("ana", "human")

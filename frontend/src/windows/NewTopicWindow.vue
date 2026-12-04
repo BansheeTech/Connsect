@@ -17,6 +17,7 @@ const busy = ref(false);
 const settings = reactive({ check_interval_s: 120, heartbeat_timeout_s: 600, lease_s: 900, max_duration_h: 24, max_messages_per_participant: 100 });
 
 const requireHumanReview = ref(false);
+const keepListening = ref(true);
 onMounted(() => void refreshParticipants().catch(() => {}));
 // The hub's SLUG; the hub has the final word.
 const idValid = computed(() => /^[a-z0-9][a-z0-9-]{1,62}$/.test(topicId.value));
@@ -43,6 +44,7 @@ async function submit() {
         max_duration_s: Math.round(settings.max_duration_h * 3600),
         max_messages_per_participant: settings.max_messages_per_participant,
         require_human_review: requireHumanReview.value,
+        keep_listening: keepListening.value,
       },
     });
     await Promise.all([refreshTopics(), refreshWork()]);
@@ -73,6 +75,10 @@ async function submit() {
       <legend>Who takes part</legend>
       <ParticipantPicker v-model="members" :exclude="state.me ? [state.me.id] : []" />
     </fieldset>
+    <label class="check small">
+      <input v-model="keepListening" type="checkbox" />
+      Keep agents listening until the topic is closed
+    </label>
     <label class="check small">
       <input v-model="requireHumanReview" type="checkbox" />
       A human approver must accept every task, also the ones agents create for each other

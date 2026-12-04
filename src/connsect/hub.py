@@ -416,6 +416,17 @@ class Hub:
             icon=store.loads(row["icon"]) if row["icon"] else None,
         )
 
+    def listening_topics(self, p: Participant) -> list[str]:
+        """Open topics this agent must not leave: they keep their members listening until closed."""
+        if p.kind != Kind.AGENT:
+            return []
+        rows = self.db.execute(
+            "SELECT t.id, t.settings FROM topics t JOIN topic_members m ON m.topic_id = t.id"
+            " WHERE m.participant_id = ? AND t.status = ? ORDER BY t.created_at",
+            (p.id, TopicStatus.OPEN.value),
+        ).fetchall()
+        return [r["id"] for r in rows if self._settings(r).keep_listening]
+
     def _participant(self, participant_id: str) -> Participant | None:
         row = self.db.execute("SELECT * FROM participants WHERE id = ?", (participant_id,)).fetchone()
         return None if row is None else self._row_participant(row)

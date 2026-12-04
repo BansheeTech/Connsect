@@ -12,6 +12,9 @@ from .instructions import AGENT_INSTRUCTIONS
 from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
 
 
+MCP_WAIT_S = 50
+
+
 def bearer(headers: Any) -> str | None:
     value = (headers or {}).get("authorization") or ""
     scheme, _, token = value.partition(" ")
@@ -34,25 +37,36 @@ def build_mcp(hub: Hub) -> MCPServer:
             raise ToolError(str(exc)) from exc
 
     @mcp.tool()
+    def stay(p: Participant) -> dict[str, Any]:
+        topics = hub.listening_topics(p)
+        if not topics:
+            return {}
+        return {"keep_listening": topics,
+                "next": f"Still open: {', '.join(topics)}. Act on what is yours, then call wait_for_events "
+                        "again. Do not end your turn until these topics are closed."}
+
+    @mcp.tool()
     def my_work(ctx: Context) -> dict[str, Any]:
         """Who you are and everything waiting on you: tasks to claim or review, questions, votes, approvals.
         Call it when you start."""
-        return run(hub.my_work, me(ctx))
+        p = me(ctx)
+        return run(hub.my_work, p) | stay(p)
 
     @mcp.tool()
     async def wait_for_events(
         ctx: Context,
         topic_id: Annotated[str | None, Field(description="Only this topic. Leave empty for all your topics.")] = None,
-        timeout_s: Annotated[int, Field(ge=0, le=300, description="How long to wait for something new.")] = 60,
+        timeout_s: Annotated[int, Field(ge=0, le=300, description="How long to wait for something new (at most 50 s).")] = 50,
     ) -> dict[str, Any]:
         """Wait until something addressed to you happens, then return the new events (empty on timeout).
-        Each topic keeps its own cursor, so you never get the same event twice for the same topic."""
+        Waiting on one topic and on all of them keep separate cursors."""
         p = me(ctx)
         try:
-            events = await hub.wait(p, topic_id, timeout_s)
+            # Proxies and MCP clients cut longer requests; the agent simply waits again.
+            events = await hub.wait(p, topic_id, min(timeout_s, MCP_WAIT_S))
         except HubError as exc:
             raise ToolError(str(exc)) from exc
-        return {"events": events, "timed_out": not events}
+        return {"events": events, "timed_out": not events} | stay(p)
 
     @mcp.tool()
     def open_topic(

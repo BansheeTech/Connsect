@@ -57,6 +57,9 @@ class TopicSettings(BaseModel):
     require_human_review: bool = Field(
         False, description="Every task in the topic must be accepted by a human approver, whoever created it."
     )
+    keep_listening: bool = Field(
+        True, description="Agent members keep waiting for events until the topic is closed, instead of leaving."
+    )
 
 
 class StepSpec(BaseModel):
