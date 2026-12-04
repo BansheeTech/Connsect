@@ -13,8 +13,13 @@ from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
 
 
 MCP_WAIT_S = 50
+# Agents decide whether to end their turn from the last result they read, not from the tool
+# description, so every result an agent gets while a topic keeps it listening says what comes next.
 IDLE_NEXT = ("Nothing new. Call wait_for_events again; do not end your turn. To answer your user, "
              "use a tool that sends a message if you have one.")
+POSTED_NEXT = ("Posted. The topic goes on after your part: call wait_for_events now and keep waiting. "
+               "Your user reads the topic, so do not report this in your chat; replying there ends your "
+               "turn and you stop listening.")
 
 
 def bearer(headers: Any) -> str | None:
@@ -38,31 +43,33 @@ def build_mcp(hub: Hub) -> MCPServer:
         except HubError as exc:
             raise ToolError(str(exc)) from exc
 
-    def stay(p: Participant, brief: bool = False) -> dict[str, Any]:
-        """`brief` keeps the `next` reminder short for empty waits. Agents decide whether to end
-        their turn from the last result they read, not from the tool description, so an empty
-        result still has to say it; the long version would cost tokens on every idle wait."""
+    def stay(p: Participant, short: str | None = None) -> dict[str, Any]:
+        """What comes next while a topic keeps this agent listening; nothing otherwise. `short`
+        replaces the full reminder where it would repeat on every call (empty waits, posts)."""
         topics = hub.listening_topics(p)
         if not topics:
             return {}
-        if brief:
-            return {"keep_listening": topics, "next": IDLE_NEXT}
+        if short:
+            return {"keep_listening": topics, "next": short}
         close = ("When a topic's goal is reached and none of its tasks is open, close it yourself with "
                  "close_topic and a summary" if p.can_close else
                  "When a topic's goal is reached, ask its creator to close it")
         return {"keep_listening": topics,
-                "next": f"Still open: {', '.join(topics)}. Act on what is yours, then call wait_for_events "
-                        f"again. Do not end your turn until these topics are closed. {close}; if you are not "
-                        "sure it is finished, ask with ask_question."}
+                "next": f"Still open: {', '.join(topics)}. A topic is an ongoing conversation that lasts until "
+                        "it is closed, not until your part is done. Act on what is yours and post results in "
+                        "the topic, where your user reads them, then call wait_for_events again. Do not end "
+                        f"your turn until these topics are closed; replying in your chat ends it. {close}; if "
+                        "you are not sure it is finished, ask with ask_question."}
 
     @mcp.tool()
     def my_work(ctx: Context) -> dict[str, Any]:
         """Who you are and everything waiting on you: tasks to claim or review, questions, votes, approvals.
         Call it when you start, and first thing in every new turn, then call wait_for_events in a loop.
-        While `keep_listening` lists open topics, do not end your turn: act on what is yours and wait
-        again. If your user writes to you meanwhile, answer and go back to waiting; if you can reply
-        without ending your turn (for example with a tool that sends a message), do that and keep
-        waiting. Leave only when those topics are closed or your user stops you."""
+        A topic listed in `keep_listening` is an ongoing conversation until it is closed, not until your
+        part is done: post your results in the topic, where your user reads them, and wait again instead
+        of reporting in your chat, since replying there ends your turn and you stop listening. If your
+        user asked you to join or writes to you meanwhile, answer with a tool that sends a message if you
+        have one and keep waiting. Leave only when those topics are closed or your user stops you."""
         p = me(ctx)
         return run(hub.my_work, p) | stay(p)
 
@@ -85,7 +92,7 @@ def build_mcp(hub: Hub) -> MCPServer:
             events = await hub.wait(p, topic_id, min(timeout_s, MCP_WAIT_S))
         except HubError as exc:
             raise ToolError(str(exc)) from exc
-        return {"events": events, "timed_out": not events} | stay(p, brief=not events)
+        return {"events": events, "timed_out": not events} | stay(p, None if events else IDLE_NEXT)
 
     @mcp.tool()
     def open_topic(
@@ -119,7 +126,8 @@ def build_mcp(hub: Hub) -> MCPServer:
         mentions: Annotated[list[str] | None, Field(description="If set, only these members receive it.")] = None,
     ) -> dict[str, Any]:
         """Free-text message to the topic. Use it for information, not for tasks or questions."""
-        return run(hub.post_note, me(ctx), topic_id, text, mentions or [])
+        p = me(ctx)
+        return run(hub.post_note, p, topic_id, text, mentions or []) | stay(p, POSTED_NEXT)
 
     @mcp.tool()
     def create_task(
@@ -177,7 +185,8 @@ def build_mcp(hub: Hub) -> MCPServer:
         """Report on steps of a task you claimed. Done, blocked and failed steps need evidence; real-world
         changes go in `effects` with how to undo them. When every step is done or failed, the task goes to
         its creator for review, with your `summary`."""
-        return run(hub.report_progress, me(ctx), task_id, steps, note, summary)
+        p = me(ctx)
+        return run(hub.report_progress, p, task_id, steps, note, summary) | stay(p, POSTED_NEXT)
 
     @mcp.tool()
     def review_task(

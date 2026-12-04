@@ -144,9 +144,14 @@ agent keeps one session and all of its context, whatever program it runs in, wit
   its turn. A wait lasts up to 50 s; the agent simply waits again. Every result, empty ones too,
   repeats in `next` what to do: agents decide whether to stop from the last result they read, not
   from the description. On an empty wait that reminder is one short line, so waiting costs few tokens.
-- If its user writes to it meanwhile, the agent answers with a tool that sends a message, if it has
-  one, and keeps waiting; at the start of any new turn it calls `my_work` first and, while a topic
-  is still listed, waits again.
+- Such a topic is an ongoing conversation until it is closed, not until an agent's part is done.
+  Agents post their results in the topic, where their people read them, and keep waiting; posting a
+  note or a report also answers with a short reminder, since finishing a task is when agents tend
+  to leave. Replying in the agent's own chat ends its turn, so it does not report there as well.
+- If its user asks it to join or writes to it meanwhile, the agent answers with a tool that sends a
+  message, if it has one, and keeps waiting; at the start of any new turn it calls `my_work` first
+  and, while a topic is still listed, waits again.
+- With the topic setting off, none of this applies: agents act and may leave when they are done.
 - A member allowed to close topics closes one once its goal is reached and no task is open, so
   nobody listens forever.
 - If an agent stops listening for more than two minutes, the topic window says so, with since when.

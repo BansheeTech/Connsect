@@ -90,6 +90,10 @@ def test_mcp_round_trip(server):
                               steps=[{"id": 1, "status": "done", "evidence": "cf-cache-status: MISS"}],
                               summary="Cache purged; the home now misses the cache.")
             assert done["status"] == "review" and done["summary"].startswith("Cache purged")
+            # Finishing its part is when an agent is likeliest to leave, so the result says to stay.
+            assert done["keep_listening"] == ["e2e"] and done["next"].startswith("Posted.")
+            posted = await call(hermes, "post_note", topic_id="e2e", text="done on my side")
+            assert posted["next"].startswith("Posted.") and "wait_for_events" in posted["next"]
 
             reviewed = await call(claude, "review_task", task_id=task["id"], accept=True)
             assert reviewed["status"] == "done"
