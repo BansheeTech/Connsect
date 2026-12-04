@@ -70,7 +70,62 @@ async function send() {
   scrollToEnd(true);
 }
 
+const composerEl = ref<HTMLTextAreaElement | null>(null);
+const mention = ref<{ start: number; query: string } | null>(null);
+const mentionIndex = ref(0);
+
+const mentionOptions = computed(() => {
+  const m = mention.value;
+  if (!m || !status.value) return [];
+  const q = m.query.toLowerCase();
+  return status.value.members
+    .filter((x) => x.id !== me.value.id && (x.id.includes(q) || x.display_name.toLowerCase().includes(q)))
+    .sort((a, b) => Number(b.id.startsWith(q)) - Number(a.id.startsWith(q)) || a.display_name.localeCompare(b.display_name))
+    .slice(0, 6);
+});
+
+function trackMention() {
+  const el = composerEl.value;
+  if (!el || el.selectionStart !== el.selectionEnd) return void (mention.value = null);
+  const found = el.value.slice(0, el.selectionStart).match(/(?:^|\s)@([a-z0-9-]*)$/i);
+  mention.value = found ? { start: el.selectionStart - found[1].length - 1, query: found[1] } : null;
+  mentionIndex.value = 0;
+}
+
+function pickMention(id: string) {
+  const el = composerEl.value;
+  const m = mention.value;
+  if (!el || !m) return;
+  const insert = `@${id} `;
+  draft.value = draft.value.slice(0, m.start) + insert + draft.value.slice(el.selectionStart);
+  mention.value = null;
+  const caret = m.start + insert.length;
+  nextTick(() => {
+    el.focus();
+    el.setSelectionRange(caret, caret);
+  });
+}
+
 function onKey(e: KeyboardEvent) {
+  const options = mentionOptions.value;
+  if (options.length && !e.isComposing) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      mentionIndex.value = (mentionIndex.value + step + options.length) % options.length;
+      return;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      pickMention(options[mentionIndex.value].id);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      mention.value = null;
+      return;
+    }
+  }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     void send();
@@ -179,7 +234,34 @@ watch(adding, (on) => {
           </template>
         </ol>
         <form v-if="!closed" class="composer" @submit.prevent="send">
-          <textarea v-model="draft" rows="2" placeholder="Write a note. Use @member to address someone. Enter sends, Shift+Enter breaks the line." @keydown="onKey" />
+          <ul v-if="mentionOptions.length" class="mentions" role="listbox">
+            <li
+              v-for="(m, i) in mentionOptions"
+              :key="m.id"
+              role="option"
+              :aria-selected="i === mentionIndex"
+              :class="{ active: i === mentionIndex }"
+              @mousedown.prevent="pickMention(m.id)"
+              @mouseenter="mentionIndex = i"
+            >
+              <Avatar :id="m.id" :size="22" presence />
+              <b>{{ m.display_name }}</b>
+              <span class="muted small">@{{ m.id }}</span>
+              <span v-if="m.kind === 'agent'" class="muted small mentions-state">{{ m.listening ? "listening" : m.online ? "connected" : "offline" }}</span>
+            </li>
+          </ul>
+          <textarea
+            ref="composerEl"
+            v-model="draft"
+            rows="2"
+            placeholder="Write a note. Type @ to address someone. Enter sends, Shift+Enter breaks the line."
+            @keydown="onKey"
+            @input="trackMention"
+            @click="trackMention"
+            @keyup.left="trackMention"
+            @keyup.right="trackMention"
+            @blur="mention = null"
+          />
           <button class="btn primary" :disabled="sending || !draft.trim()">Send</button>
         </form>
         <div v-else class="closed-banner">
