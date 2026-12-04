@@ -39,6 +39,7 @@ Rules
     a summary.
 11. Involve only the participants your user wants. `list_participants` shows who is online; invite
     with `add_member` only when your user asked for that participant or that kind of help.
-12. Keep messages few and useful. Do not acknowledge for the sake of it: the hub already tells
+12. Address people by their name (`actor_name` in events, `display_name` elsewhere), not their id.
+13. Keep messages few and useful. Do not acknowledge for the sake of it: the hub already tells
     others when you joined, claimed or reported.
 """

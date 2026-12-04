@@ -47,6 +47,8 @@ export interface Topic {
   close_summary: string | null;
   settings: TopicSettings;
   members: string[];
+  tasks: { open: number; done: number };
+  last_activity: string | null;
 }
 
 export interface Effect {
@@ -184,6 +186,8 @@ export const api = {
     call<Participant & { token: string }>("POST", "/api/participants", body),
   resetAgentToken: (id: string) => call<{ token: string }>("POST", `/api/participants/${q(id)}/token`),
   deleteAgent: (id: string) => call<{ ok: boolean }>("DELETE", `/api/participants/${q(id)}`),
+  setName: (id: string, display_name: string) =>
+    call<Participant>("PUT", `/api/participants/${q(id)}/name`, { display_name }),
   setIcon: (id: string, icon: Icon) => call<Participant>("PUT", `/api/participants/${q(id)}/icon`, icon),
   events: (after: number, timeoutS: number, signal?: AbortSignal) =>
     call<{ events: HubEvent[]; last_seq: number }>("GET", `/api/events?after=${after}&timeout_s=${timeoutS}`, undefined, signal),

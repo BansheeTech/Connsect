@@ -48,6 +48,10 @@ class Icon(BaseModel):
     color: int | None = None
 
 
+class DisplayName(BaseModel):
+    display_name: str
+
+
 class NewAgent(BaseModel):
     participant_id: str
     display_name: str | None = None
@@ -335,6 +339,10 @@ def create_app(
     async def delete_agent(participant_id: str, p: Me) -> dict[str, bool]:
         hub.delete_agent(p, participant_id)
         return {"ok": True}
+
+    @app.put("/api/participants/{participant_id}/name")
+    async def set_name(participant_id: str, body: DisplayName, p: Me) -> dict[str, Any]:
+        return hub.set_display_name(p, participant_id, body.display_name).public()
 
     @app.put("/api/participants/{participant_id}/icon")
     async def set_icon(participant_id: str, body: Icon, p: Me) -> dict[str, Any]:

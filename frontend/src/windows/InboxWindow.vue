@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive } from "vue";
-import { api } from "../api";
-import { attempt, nameOf, refreshWork, state } from "../state";
-import { label, statusTone } from "../format";
+import { api, type Topic } from "../api";
+import { attempt, nameOf, participant, refreshWork, state } from "../state";
+import { label, statusTone, time } from "../format";
 import { open } from "../wm";
 import Avatar from "../components/Avatar.vue";
 import AvatarStack from "../components/AvatarStack.vue";
@@ -11,8 +11,34 @@ defineProps<{ _windowId?: string }>();
 
 const notes = reactive<Record<number, string>>({});
 const work = computed(() => state.work);
-const openTopics = computed(() => state.topics.filter((t) => t.status !== "closed"));
-const closedTopics = computed(() => state.topics.filter((t) => t.status === "closed").slice(0, 8));
+const newestFirst = (a: string | null, b: string | null) => (b ?? "").localeCompare(a ?? "");
+const openTopics = computed(() =>
+  state.topics.filter((t) => t.status !== "closed").sort((a, b) => newestFirst(a.last_activity, b.last_activity)),
+);
+const closedTopics = computed(() =>
+  state.topics
+    .filter((t) => t.status === "closed")
+    .sort((a, b) => newestFirst(a.closed_at, b.closed_at))
+    .slice(0, 8),
+);
+
+function agentsIn(t: Topic): string[] {
+  const agents = t.members.filter((id) => participant(id)?.kind !== "human");
+  return agents.length ? agents : t.members;
+}
+
+function presenceLine(t: Topic): string {
+  const agents = t.members.filter((id) => participant(id)?.kind === "agent");
+  if (!agents.length) return "no agents";
+  const listening = agents.filter((id) => participant(id)?.listening).length;
+  return listening ? `${listening} of ${agents.length} listening` : "none listening";
+}
+
+function taskLine(t: Topic): string {
+  const { open: pending, done } = t.tasks;
+  if (!pending && !done) return "no tasks yet";
+  return [pending && `${pending} open`, done && `${done} done`].filter(Boolean).join(", ");
+}
 
 const nothingWaiting = computed(() => {
   const w = work.value;
@@ -110,21 +136,35 @@ function titleOf(topicId: string): string {
         <button class="btn small primary" @click="open.newTopic()">New topic</button>
       </div>
       <p v-if="!openTopics.length" class="muted small">No open topics yet.</p>
-      <button v-for="t in openTopics" :key="t.id" class="list-item" @click="open.topic(t.id, t.title)">
-        <span class="grow">
-          <span class="card-title block-line">{{ t.title }}</span>
-          <AvatarStack :ids="t.members" :size="20" :max="6" />
+      <button v-for="t in openTopics" :key="t.id" class="list-item topic-row" @click="open.topic(t.id, t.title)">
+        <span class="topic-row-head">
+          <span class="card-title grow ellipsis">{{ t.title }}</span>
+          <span v-if="t.status !== 'open'" class="chip" :class="statusTone(t.status)">{{ t.status }}</span>
+          <span v-if="state.unread[t.id]" class="badge" :title="`${state.unread[t.id]} new`">{{ state.unread[t.id] }}</span>
         </span>
-        <span v-if="state.unread[t.id]" class="badge">{{ state.unread[t.id] }}</span>
-        <span class="chip" :class="statusTone(t.status)">{{ t.status }}</span>
+        <span v-if="t.goal" class="muted small ellipsis">{{ t.goal }}</span>
+        <span class="topic-row-meta">
+          <AvatarStack :ids="agentsIn(t)" :size="24" :max="5" />
+          <span class="muted small grow ellipsis">{{ presenceLine(t) }}</span>
+          <span class="muted small topic-row-facts">{{ taskLine(t) }} · {{ time(t.last_activity) }}</span>
+        </span>
       </button>
-      <details v-if="closedTopics.length" class="closed-list">
-        <summary class="muted small">Recently closed</summary>
-        <button v-for="t in closedTopics" :key="t.id" class="list-item" @click="open.topic(t.id, t.title)">
-          <span>{{ t.title }}</span>
-          <span class="chip neutral">closed</span>
+    </section>
+
+    <section v-if="closedTopics.length" class="block">
+      <h4>Recently closed</h4>
+      <div class="closed-rows">
+        <button v-for="t in closedTopics" :key="t.id" class="closed-row" @click="open.topic(t.id, t.title)">
+          <span class="grow">
+            <span class="closed-row-title ellipsis">{{ t.title }}</span>
+            <span v-if="t.close_summary" class="muted small ellipsis">{{ t.close_summary }}</span>
+          </span>
+          <span class="closed-row-side">
+            <AvatarStack :ids="agentsIn(t)" :size="18" :max="4" :presence="false" />
+            <time class="muted small" :title="t.closed_at ?? ''">{{ time(t.closed_at) }}</time>
+          </span>
         </button>
-      </details>
+      </div>
     </section>
   </div>
 </template>

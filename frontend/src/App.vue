@@ -123,7 +123,7 @@ onMounted(() => {
       </component>
       <span class="sep" />
       <span class="presence" :class="{ offline: !state.online }" :title="state.online ? 'Connected to the hub' : 'Reconnecting…'" />
-      <button class="who" title="Appearance and your icon" @click="open.profile()">
+      <button class="who" title="Your name, icon and appearance" @click="open.profile()">
         <Avatar :id="state.me.id" :size="24" />
         <span class="who-name">{{ state.me.display_name }}<small v-if="state.me.can_approve"> approver</small></span>
       </button>

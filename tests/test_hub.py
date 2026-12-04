@@ -348,6 +348,19 @@ def test_cancelled_tasks_show_their_unfinished_steps_as_cancelled(hub: Hub, peop
     assert [s["status"] for s in hub.topic_status(claude, "tp")["tasks"][0]["steps"]] == ["done", "cancelled"]
 
 
+def test_people_choose_their_name_and_agents_see_it(hub: Hub, people):
+    claude, hermes, _, owner = people
+    assert hub.set_display_name(owner, "owner", "  Surce   Beats ").display_name == "Surce Beats"
+    with pytest.raises(Forbidden):
+        hub.set_display_name(claude, "owner", "Someone else")
+    with pytest.raises(HubError):
+        hub.set_display_name(owner, "owner", " ")
+    hub.open_topic(owner, "tp", "T", members=["claude"])
+    hub.post_note(owner, "tp", "hi")
+    note = [e for e in hub.fetch_events(claude, "tp") if e["type"] == "note"][0]
+    assert (note["actor"], note["actor_name"]) == ("owner", "Surce Beats")
+
+
 def test_agents_count_as_listening_between_two_waits(hub: Hub, people, clock: Clock):
     claude, hermes, _, _ = people
     hub.open_topic(claude, "tp", "T", members=["hermes"])

@@ -3,7 +3,11 @@ import { computed } from "vue";
 import { state } from "../state";
 import Avatar from "./Avatar.vue";
 
-const props = withDefaults(defineProps<{ ids: string[]; size?: number; max?: number }>(), { size: 24, max: 6 });
+const props = withDefaults(defineProps<{ ids: string[]; size?: number; max?: number; presence?: boolean }>(), {
+  size: 24,
+  max: 6,
+  presence: true,
+});
 
 const ordered = computed(() => {
   const rank = (id: string) => {
@@ -18,7 +22,7 @@ const extra = computed(() => ordered.value.length - shown.value.length);
 
 <template>
   <span class="avatar-stack" :style="{ '--stack-size': `${size}px` }">
-    <Avatar v-for="id in shown" :key="id" :id="id" :size="size" presence />
+    <Avatar v-for="id in shown" :key="id" :id="id" :size="size" :presence="presence" />
     <span v-if="extra > 0" class="avatar-more" :title="ordered.slice(max).join(', ')">+{{ extra }}</span>
   </span>
 </template>

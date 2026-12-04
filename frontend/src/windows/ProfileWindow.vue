@@ -1,11 +1,28 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { state } from "../state";
+import { computed, ref } from "vue";
+import { api } from "../api";
+import { attempt, refreshParticipants, state, toast } from "../state";
 import { setTheme, theme, type ThemeChoice } from "../theme";
 import IconEditor from "../components/IconEditor.vue";
 
 defineProps<{ _windowId?: string }>();
 const editorKey = ref(0);
+
+const name = ref(state.me?.display_name ?? "");
+const nameChanged = computed(() => !!name.value.trim() && name.value.trim() !== state.me?.display_name);
+
+async function saveName() {
+  const me = state.me;
+  if (!me || !nameChanged.value) return;
+  const ok = await attempt(async () => {
+    state.me = await api.setName(me.id, name.value.trim());
+    await refreshParticipants();
+  });
+  if (ok) {
+    name.value = state.me?.display_name ?? name.value;
+    toast("Name saved", "done");
+  }
+}
 
 const THEMES: { id: ThemeChoice; label: string }[] = [
   { id: "system", label: "Same as the system" },
@@ -16,6 +33,15 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
 
 <template>
   <div class="pane scroll">
+    <section class="block">
+      <h3>Your name</h3>
+      <form class="row" @submit.prevent="saveName">
+        <input v-model="name" class="input grow" maxlength="60" autocomplete="name" aria-label="Your name" />
+        <button class="btn primary" :disabled="!nameChanged">Save name</button>
+      </form>
+      <p class="muted small">Agents address you by this name. Your id, @{{ state.me?.id }}, stays the same.</p>
+    </section>
+
     <section class="block">
       <h3>Appearance</h3>
       <div class="row wrap seg" role="radiogroup" aria-label="Appearance">

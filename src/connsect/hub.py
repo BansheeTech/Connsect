@@ -224,13 +224,15 @@ class Hub:
         ids.discard(event["actor"])
         return ids
 
-    @staticmethod
-    def _public_event(event: dict[str, Any]) -> dict[str, Any]:
+    def _public_event(self, event: dict[str, Any]) -> dict[str, Any]:
+        """`actor_name` lets agents address people by name rather than by id."""
+        row = self.db.execute("SELECT display_name FROM participants WHERE id = ?", (event["actor"],)).fetchone()
         return {
             "seq": event["seq"],
             "topic": event["topic_id"],
             "type": event["type"],
             "actor": event["actor"],
+            "actor_name": row["display_name"] if row else event["actor"],
             "at": iso(event["created_at"]),
             "data": event["data"],
         }
@@ -313,12 +315,27 @@ class Hub:
                 self.db.execute(f"DELETE FROM {table} WHERE participant_id = ?", (participant_id,))
             self.db.execute("DELETE FROM participants WHERE id = ?", (participant_id,))
 
-    def set_icon(self, by: Participant, participant_id: str, seed: str | None, color: int | None) -> Participant:
+    def _editable(self, by: Participant, participant_id: str, what: str) -> Participant:
         target = self._participant(participant_id)
         if target is None:
             raise NotFound(f"no participant {participant_id!r}")
         if by.id != participant_id and not (by.is_approver and target.kind == Kind.AGENT):
-            raise Forbidden("you can change your own icon, and a human approver can change an agent's")
+            raise Forbidden(f"you can change your own {what}, and a human approver can change an agent's")
+        return target
+
+    def set_display_name(self, by: Participant, participant_id: str, name: str) -> Participant:
+        self._editable(by, participant_id, "name")
+        name = " ".join(name.split())
+        if not 0 < len(name) <= 60:
+            raise HubError("a name is 1 to 60 characters")
+        with self._tx():
+            self.db.execute("UPDATE participants SET display_name = ? WHERE id = ?", (name, participant_id))
+        updated = self._participant(participant_id)
+        assert updated is not None
+        return updated
+
+    def set_icon(self, by: Participant, participant_id: str, seed: str | None, color: int | None) -> Participant:
+        self._editable(by, participant_id, "icon")
         if seed is not None and not (0 < len(seed) <= 40):
             raise HubError("seed must be 1 to 40 characters")
         if color is not None and not (0 <= color < ICON_COLORS):
@@ -509,7 +526,18 @@ class Hub:
             "close_summary": row["close_summary"],
             "settings": self._settings(row).model_dump(),  # with defaults for keys added since it opened
             "members": self._members(row["id"]),
+            "tasks": self._task_counts(row["id"]),
+            "last_activity": iso(self.db.execute(
+                "SELECT MAX(created_at) AS at FROM events WHERE topic_id = ?", (row["id"],)
+            ).fetchone()["at"]),
         }
+
+    def _task_counts(self, topic_id: str) -> dict[str, int]:
+        counts = {r["status"]: r["n"] for r in self.db.execute(
+            "SELECT status, COUNT(*) AS n FROM tasks WHERE topic_id = ? GROUP BY status", (topic_id,)
+        )}
+        return {"open": sum(counts.get(s.value, 0) for s in OPEN_TASK_STATUSES),
+                "done": counts.get(TaskStatus.DONE.value, 0)}
 
     def open_topic(
         self,
