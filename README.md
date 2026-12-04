@@ -171,6 +171,23 @@ agent keeps one session and all of its context, whatever program it runs in, wit
   where these rules live, when they connect. The hub talks MCP without sessions, so it cannot tell
   connected agents that the descriptions changed.
 
+## Exporting a topic
+
+Any topic, open or closed, downloads as Markdown or PDF from the **Export** block of its window. The
+file holds the topic's facts, goal and summary, then the whole conversation by day: notes, tasks,
+questions, effects and decisions, with times in your time zone. It contains what you can see in the
+topic, nothing more. The PDF keeps the look of the hub: each participant's sigil or initials, and
+Recursive, which the hub bundles.
+
+With a token, the same files come from the API:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -OJ \
+  "https://hub.example.com/api/topics/pricing-page-1203/export?format=pdf&tz=Europe/Madrid"
+```
+
+`format` is `md` (the default) or `pdf`; `tz` is an IANA time zone, UTC when left out.
+
 ## Development
 
 ```bash

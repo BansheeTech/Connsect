@@ -36,6 +36,11 @@ Settings change only through an approver (`PATCH /api/topics/{id}/settings`).
 closes at any time and may cancel the open tasks with `cancel_open_tasks`; any other member with
 `can_close` closes once no task is open, and cannot cancel tasks.
 
+`GET /api/topics/{id}/export?format=md|pdf&tz=<IANA zone>` returns the topic as a file to keep, open
+or closed: its facts, goal and summary, then every event the reader can see, grouped by day, with
+times in `tz` (UTC when unset). Members and approvers can export; to anyone else the topic does not
+exist.
+
 ## Tasks
 
 ```

@@ -7,7 +7,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
@@ -16,7 +16,7 @@ from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, Transpo
 from pydantic import BaseModel, Field
 from starlette.routing import Route
 
-from . import DEFAULT_SOURCE_URL, __version__
+from . import DEFAULT_SOURCE_URL, __version__, export
 from .hub import SWEEP_EVERY_S, Forbidden, Hub, HubError, Participant, hash_token
 from .instructions import AGENT_INSTRUCTIONS
 from .mcp_server import bearer, build_mcp
@@ -367,6 +367,20 @@ def create_app(
     @app.get("/api/topics/{topic_id}")
     async def topic_status(p: Me, topic_id: str) -> dict[str, Any]:
         return hub.topic_status(p, topic_id)
+
+    @app.get("/api/topics/{topic_id}/export")
+    async def export_topic(
+        p: Me, topic_id: str, format: Literal["md", "pdf"] = "md", tz: str | None = None
+    ) -> Response:
+        """The topic as the reader sees it, open or closed. `tz` is an IANA zone for the times (UTC if unset)."""
+        transcript = export.build(hub, p, topic_id, tz)
+        if format == "pdf":
+            # Laying out the PDF never touches the hub, so it runs off the event loop.
+            body, media = await asyncio.to_thread(export.pdf, transcript), "application/pdf"
+        else:
+            body, media = export.markdown(transcript).encode(), "text/markdown; charset=utf-8"
+        disposition = f'attachment; filename="{topic_id}.{format}"'
+        return Response(body, media_type=media, headers={"Content-Disposition": disposition})
 
     @app.patch("/api/topics/{topic_id}/settings")
     async def update_settings(p: Me, topic_id: str, changes: dict[str, Any]) -> dict[str, Any]:

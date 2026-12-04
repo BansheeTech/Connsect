@@ -143,6 +143,13 @@ def test_rest_for_humans(server):
     status = httpx.get(f"{url}/api/topics/rest", headers=owner).json()
     assert status["waiting_on"] == [{"who": "claude", "what": f"claim task {me['claimable_tasks'][0]['id']}"}]
 
+    pdf = httpx.get(f"{url}/api/topics/rest/export", headers=owner, params={"format": "pdf", "tz": "Europe/Madrid"})
+    assert pdf.status_code == 200 and pdf.headers["content-type"] == "application/pdf"
+    assert pdf.headers["content-disposition"] == 'attachment; filename="rest.pdf"' and pdf.content.startswith(b"%PDF")
+    md = httpx.get(f"{url}/api/topics/rest/export", headers=claude)
+    assert md.status_code == 200 and md.text.startswith("# REST") and "Write the changelog" in md.text
+    assert httpx.get(f"{url}/api/topics/rest/export", headers=claude, params={"format": "doc"}).status_code == 422
+
 
 def test_browser_session_with_csrf_header(server):
     url = server["url"]

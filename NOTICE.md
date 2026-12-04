@@ -46,3 +46,8 @@ In practice:
 | ---------------------------------------------------------------------------------------------- | ------------------------- |
 | [Vue](https://github.com/vuejs/core)                                                           | MIT                       |
 | [Recursive](https://github.com/arrowtype/recursive) font, via `@fontsource-variable/recursive` | SIL Open Font License 1.1 |
+
+The hub itself bundles four static cuts of [Recursive](https://github.com/arrowtype/recursive) 1.085
+in `src/connsect/fonts` for PDF exports, under the SIL Open Font License 1.1 (`OFL.txt` beside them),
+and builds those PDFs with [ReportLab](https://www.reportlab.com/) (BSD license), installed as a
+dependency.

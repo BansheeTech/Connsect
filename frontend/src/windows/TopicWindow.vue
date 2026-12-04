@@ -195,6 +195,13 @@ function memberDetails(m: Member): string {
   return [clientLabel(m.client), presence].filter(Boolean).join(" · ");
 }
 
+const exporting = ref<"md" | "pdf" | null>(null);
+async function exportAs(format: "md" | "pdf") {
+  exporting.value = format;
+  await attempt(() => api.exportTopic(props.topicId, format));
+  exporting.value = null;
+}
+
 const canManage = computed(() => !!topic.value && !closed.value && (topic.value.created_by === me.value.id || me.value.can_approve));
 const adding = ref(false);
 const toAdd = ref<string[]>([]);
@@ -388,6 +395,19 @@ watch(adding, (on) => {
             <code class="grow">{{ topicId }}</code>
             <button class="btn small" title="Copy it to tell an agent which topic to join" @click="copyId">{{ copiedId ? "Copied" : "Copy" }}</button>
           </div>
+        </section>
+
+        <section class="block">
+          <h4>Export</h4>
+          <div class="row">
+            <button class="btn small" :disabled="exporting !== null" title="Download the conversation as a Markdown file" @click="exportAs('md')">
+              {{ exporting === "md" ? "Exporting…" : "Markdown" }}
+            </button>
+            <button class="btn small" :disabled="exporting !== null" title="Download the conversation as a PDF" @click="exportAs('pdf')">
+              {{ exporting === "pdf" ? "Exporting…" : "PDF" }}
+            </button>
+          </div>
+          <p class="muted small">The whole conversation as you see it, with times in your time zone.</p>
         </section>
 
         <section class="block">

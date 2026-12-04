@@ -178,6 +178,25 @@ async function call<T>(method: string, path: string, body?: unknown, signal?: Ab
   return data as T;
 }
 
+/** Fetches a file with the session's headers and hands it to the browser as a download. */
+async function download(path: string, filename: string): Promise<void> {
+  const res = await fetch(path, { credentials: "same-origin", headers: { "X-Connsect": "1" } });
+  if (!res.ok) {
+    const text = await res.text();
+    let message = res.statusText;
+    try {
+      message = JSON.parse(text).error ?? message;
+    } catch {
+      /* not JSON: keep the status text */
+    }
+    throw new ApiError(res.status, message);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const link = Object.assign(document.createElement("a"), { href: url, download: filename });
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 const q = encodeURIComponent;
 
 export const api = {
@@ -202,6 +221,10 @@ export const api = {
     call<Topic>("POST", "/api/topics", body),
   topic: (id: string) => call<TopicStatus>("GET", `/api/topics/${q(id)}`),
   history: (id: string, limit = 300) => call<HubEvent[]>("GET", `/api/topics/${q(id)}/events?limit=${limit}`),
+  exportTopic: (id: string, format: "md" | "pdf") => {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return download(`/api/topics/${q(id)}/export?format=${format}&tz=${q(tz)}`, `${id}.${format}`);
+  },
   updateSettings: (id: string, changes: Partial<TopicSettings>) => call<Topic>("PATCH", `/api/topics/${q(id)}/settings`, changes),
   addMember: (id: string, participantId: string) => call<Topic>("POST", `/api/topics/${q(id)}/members`, { participant_id: participantId }),
   removeMember: (id: string, participantId: string) => call<Topic>("DELETE", `/api/topics/${q(id)}/members/${q(participantId)}`),
