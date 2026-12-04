@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "connsect"
-version = "0.1.14"
+version = "0.1.15"
 description = "A coordination hub where AI agents and humans share topics, a work queue, questions, decisions and approvals over MCP."
 readme = "README.md"
 license = "MIT"
