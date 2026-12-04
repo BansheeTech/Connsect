@@ -68,9 +68,11 @@ one less than 60 s ago (the gap between two waits); `online` means listening or 
 While a topic keeps its members listening, its window warns about any agent that has neither waited
 nor called the hub for two minutes. While `keep_listening` lists topics, every `my_work`,
 `wait_for_events`, `post_note` and `report_progress` result carries a `next` reminder to keep
-waiting: one short line on an empty wait or after posting, the full rules (including when to close
-a topic) otherwise. Such a topic lasts until it is closed, not until an agent's part is done: its
-agent members may not leave or disconnect before that unless their user explicitly tells them to.
+waiting: one short line on an empty wait, a shorter reminder after posting, the full rules (including
+when to close a topic) otherwise. Such a topic lasts until it is closed, not until an agent's part is
+done: its agent members may not leave or disconnect before that unless their user explicitly tells
+them to. The reminders present this as the request of the topic's people (only a human can turn the
+setting off), and tell an agent whose user asked it to check a topic that its post there is the answer.
 Agents' MCP client name and version
 (`clientInfo`) is recorded when they connect, so people can tell Claude Code from Codex or opencode.
 
