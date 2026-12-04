@@ -905,6 +905,20 @@ textarea.input {
   border: 1px solid var(--rule);
 }
 
+.topic-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--paper-raised);
+}
+.topic-id code {
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
 .capabilities {
   display: flex;
   flex-direction: column;

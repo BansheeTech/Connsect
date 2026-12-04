@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { api, type HubEvent, type TopicStatus } from "../api";
-import { attempt, loadTimeline, nameOf, participant, refreshParticipants, refreshTopics, refreshWork, state } from "../state";
+import { attempt, loadTimeline, nameOf, participant, refreshParticipants, refreshTopics, refreshWork, state, toast } from "../state";
+import { copy } from "../connect";
 import { clientLabel, clock, describe, label, mentionsIn, statusTone, time } from "../format";
 import { open, wm } from "../wm";
 import ParticipantPicker from "../components/ParticipantPicker.vue";
@@ -9,6 +10,13 @@ import Avatar from "../components/Avatar.vue";
 import AvatarStack from "../components/AvatarStack.vue";
 
 const props = defineProps<{ topicId: string; _windowId?: string }>();
+
+const copiedId = ref(false);
+async function copyId() {
+  if (!(await copy(props.topicId))) return toast("Could not copy: select the id and copy it by hand");
+  copiedId.value = true;
+  window.setTimeout(() => (copiedId.value = false), 2000);
+}
 
 const status = ref<TopicStatus | null>(null);
 const loading = ref(true);
@@ -334,6 +342,14 @@ watch(adding, (on) => {
               </span>
             </span>
           </button>
+        </section>
+
+        <section class="block">
+          <h4>Topic id</h4>
+          <div class="topic-id">
+            <code class="grow">{{ topicId }}</code>
+            <button class="btn small" title="Copy it to tell an agent which topic to join" @click="copyId">{{ copiedId ? "Copied" : "Copy" }}</button>
+          </div>
         </section>
 
         <section class="block">
