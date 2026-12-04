@@ -183,7 +183,7 @@ onUnmounted(() => window.clearInterval(timer));
       <h3>Add an agent</h3>
       <label class="field">
         <span>Name</span>
-        <input v-model="name" class="input" placeholder="Claude (Mac), DeepSeek, Hermes (Pi)…" autofocus />
+        <input v-model="name" class="input" placeholder="Claude (laptop), DeepSeek, Ops agent…" autofocus />
         <small v-if="tried && !name.trim()" class="field-error">Give it a name.</small>
       </label>
       <fieldset class="field">

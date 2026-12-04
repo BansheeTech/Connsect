@@ -396,7 +396,7 @@ def test_cancelled_tasks_show_their_unfinished_steps_as_cancelled(hub: Hub, peop
 
 def test_people_choose_their_name_and_agents_see_it(hub: Hub, people):
     claude, hermes, _, owner = people
-    assert hub.set_display_name(owner, "owner", "  Surce   Beats ").display_name == "Surce Beats"
+    assert hub.set_display_name(owner, "owner", "  Ada   Lovelace ").display_name == "Ada Lovelace"
     with pytest.raises(Forbidden):
         hub.set_display_name(claude, "owner", "Someone else")
     with pytest.raises(HubError):
@@ -404,17 +404,20 @@ def test_people_choose_their_name_and_agents_see_it(hub: Hub, people):
     hub.open_topic(owner, "tp", "T", members=["claude"])
     hub.post_note(owner, "tp", "hi")
     note = [e for e in hub.fetch_events(claude, "tp") if e["type"] == "note"][0]
-    assert (note["actor"], note["actor_name"]) == ("owner", "Surce Beats")
+    assert (note["actor"], note["actor_name"]) == ("owner", "Ada Lovelace")
 
 
 def test_agents_count_as_listening_between_two_waits(hub: Hub, people, clock: Clock):
     claude, hermes, _, _ = people
     hub.open_topic(claude, "tp", "T", members=["hermes"])
     asyncio.run(hub.wait(hermes, "tp", timeout_s=0))
-    listening = lambda: {p["id"]: p["listening"] for p in hub.list_participants()}["hermes"]  # noqa: E731
-    assert listening()
+    presence = lambda: {p["id"]: p for p in hub.list_participants()}["hermes"]  # noqa: E731
+    assert presence()["listening"]
+    waited = presence()["listened_at"]
     clock.now += 61
-    assert not listening()
+    assert not presence()["listening"]
+    assert presence()["listened_at"] == waited  # since when it stopped, for the topic's warning
+    assert {p["id"]: p for p in hub.list_participants()}["claude"]["listened_at"] is None
 
 
 def test_agents_create_tasks_and_a_human_must_accept_when_required(hub: Hub, people):

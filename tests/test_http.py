@@ -76,6 +76,10 @@ def test_mcp_round_trip(server):
             woke = await asyncio.wait_for(waiting, 10)
             assert woke["events"][0]["type"] == "task.created"
 
+            assert "stay" not in tools  # an internal helper, not a tool
+            idle = await call(hermes, "wait_for_events", topic_id="e2e", timeout_s=0)
+            assert idle == {"events": [], "timed_out": True, "keep_listening": ["e2e"]}
+
             claimed = await call(hermes, "claim_task")
             assert claimed["task"]["id"] == task["id"]
             with pytest.raises(RuntimeError, match="no step 2"):

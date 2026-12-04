@@ -359,11 +359,14 @@ class Hub:
         return [self._row_participant(r).public() | self._presence(r["id"], r["last_seen_at"]) for r in rows]
 
     def _presence(self, participant_id: str, last_seen_at: float | None) -> dict[str, Any]:
-        """`listening`: waiting for events right now. `online`: listening, or called the hub recently."""
-        listening = (self._waiting[participant_id] > 0
-                     or self.clock() - self._waited.get(participant_id, float("-inf")) < LISTEN_GRACE_S)
-        online = listening or (last_seen_at is not None and self.clock() - last_seen_at < ONLINE_WINDOW_S)
-        return {"last_seen": iso(last_seen_at), "online": online, "listening": listening}
+        """`listening`: waiting for events right now. `online`: listening, or called the hub recently.
+        `listened_at`: when its last wait ended (now while it waits; unknown since the hub started)."""
+        now = self.clock()
+        waiting = self._waiting[participant_id] > 0
+        waited = now if waiting else self._waited.get(participant_id)
+        listening = waited is not None and now - waited < LISTEN_GRACE_S
+        online = listening or (last_seen_at is not None and now - last_seen_at < ONLINE_WINDOW_S)
+        return {"last_seen": iso(last_seen_at), "online": online, "listening": listening, "listened_at": iso(waited)}
 
     def record_client(self, participant_id: str, client: str) -> None:
         client = client.strip()[:120]

@@ -36,11 +36,14 @@ def build_mcp(hub: Hub) -> MCPServer:
         except HubError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool()
-    def stay(p: Participant) -> dict[str, Any]:
+    def stay(p: Participant, brief: bool = False) -> dict[str, Any]:
+        """`brief` drops the `next` reminder: an agent waiting in a loop already has it in the
+        tool descriptions, and repeating it on every empty wait only costs tokens."""
         topics = hub.listening_topics(p)
         if not topics:
             return {}
+        if brief:
+            return {"keep_listening": topics}
         close = ("When a topic's goal is reached and none of its tasks is open, close it yourself with "
                  "close_topic and a summary" if p.can_close else
                  "When a topic's goal is reached, ask its creator to close it")
@@ -52,9 +55,11 @@ def build_mcp(hub: Hub) -> MCPServer:
     @mcp.tool()
     def my_work(ctx: Context) -> dict[str, Any]:
         """Who you are and everything waiting on you: tasks to claim or review, questions, votes, approvals.
-        Call it when you start, then call wait_for_events in a loop. While `keep_listening` lists open
-        topics, do not end your turn: act on what is yours and wait again. Leave only when those topics
-        are closed or your user stops you."""
+        Call it when you start, and first thing in every new turn, then call wait_for_events in a loop.
+        While `keep_listening` lists open topics, do not end your turn: act on what is yours and wait
+        again. If your user writes to you meanwhile, answer and go back to waiting; if you can reply
+        without ending your turn (for example with a tool that sends a message), do that and keep
+        waiting. Leave only when those topics are closed or your user stops you."""
         p = me(ctx)
         return run(hub.my_work, p) | stay(p)
 
@@ -67,15 +72,16 @@ def build_mcp(hub: Hub) -> MCPServer:
         """Wait until something addressed to you happens, then return the new events (empty on timeout).
         Call it in a loop: after acting, and also when it comes back empty, call it again. While
         `keep_listening` lists open topics, do not end your turn; this is how the hub reaches you, since
-        it cannot call you. Leave only when those topics are closed or your user stops you. Waiting on
-        one topic and on all of them keep separate cursors."""
+        it cannot call you. If your user interrupts, answer and wait again; after a new turn starts, call
+        my_work first. Leave only when those topics are closed or your user stops you. An empty result
+        carries only `keep_listening`. Waiting on one topic and on all of them keep separate cursors."""
         p = me(ctx)
         try:
             # Proxies and MCP clients cut longer requests; the agent simply waits again.
             events = await hub.wait(p, topic_id, min(timeout_s, MCP_WAIT_S))
         except HubError as exc:
             raise ToolError(str(exc)) from exc
-        return {"events": events, "timed_out": not events} | stay(p)
+        return {"events": events, "timed_out": not events} | stay(p, brief=not events)
 
     @mcp.tool()
     def open_topic(

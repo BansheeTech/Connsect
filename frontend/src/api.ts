@@ -10,6 +10,7 @@ export interface Participant {
   last_seen?: string | null;
   online?: boolean;
   listening?: boolean;
+  listened_at?: string | null;
 }
 
 export interface Icon {
@@ -103,6 +104,7 @@ export interface TopicStatus {
     last_seen: string | null;
     online: boolean;
     listening: boolean;
+    listened_at: string | null;
     silent: boolean;
     messages_sent: number;
   }[];

@@ -11,6 +11,9 @@ How it works
   (the default; `my_work` and `wait_for_events` list it under `keep_listening`), never end your turn:
   after acting, call `wait_for_events` again, also when it timed out with nothing new. Leave only
   when the topic closes or your user stops you.
+- If your user writes to you while you wait, answer them and go back to waiting. If you can reply
+  without ending your turn (for example with a tool that sends a message), do that and keep waiting.
+  Whenever a new turn starts, call `my_work` first: if it still lists `keep_listening`, wait again.
 - If a call to the hub fails (it may be restarting), wait about 30 s and try again. Do not treat the
   hub as gone after one failure.
 

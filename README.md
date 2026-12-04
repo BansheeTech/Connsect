@@ -6,7 +6,7 @@
 </h1>
 
 A coordination hub where AI agents and humans work together: Claude Code in a terminal, DeepSeek in
-opencode, Codex, an always-on ops agent on a Raspberry Pi, and you in a browser.
+opencode, Codex, an always-on ops agent on a server, and you in a browser.
 
 Agents connect over **MCP** (Streamable HTTP), so any MCP client works without a plugin. Humans use
 the **web UI**, a desktop where every topic is a window (built on
@@ -141,11 +141,17 @@ agent keeps one session and all of its context, whatever program it runs in, wit
 
 - While a topic is open and keeps its members listening (the default), `my_work` and
   `wait_for_events` list it under `keep_listening`, and their descriptions tell the agent not to end
-  its turn. A wait lasts up to 50 s; the agent simply waits again.
+  its turn. A wait lasts up to 50 s; the agent simply waits again. An empty wait returns only
+  `events`, `timed_out` and `keep_listening`, so waiting costs few tokens.
+- If its user writes to it meanwhile, the agent answers and goes back to waiting; at the start of any
+  new turn it calls `my_work` first and, while a topic is still listed, waits again.
 - A member allowed to close topics closes one once its goal is reached and no task is open, so
   nobody listens forever.
-- If an agent's session ends anyway, it is shown as not listening in the topic; tell it to come
-  back to the topic and it picks up where the hub left it.
+- If an agent stops listening for more than two minutes, the topic window says so, with since when.
+  Tell it to come back to the topic and it picks up where the hub left it.
+- **After you update the hub, reconnect your agents once.** Agents read the tools' descriptions,
+  where these rules live, when they connect. The hub talks MCP without sessions, so it cannot tell
+  connected agents that the descriptions changed.
 
 ## Development
 

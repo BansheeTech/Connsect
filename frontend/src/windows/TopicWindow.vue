@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { api, type HubEvent, type TopicStatus } from "../api";
 import { attempt, loadTimeline, nameOf, participant, refreshParticipants, refreshTopics, refreshWork, state, toast } from "../state";
 import { copy } from "../connect";
@@ -60,6 +60,31 @@ onMounted(async () => {
 });
 
 let timer: number | undefined;
+// No event says an agent stopped waiting, so while the topic keeps its agents listening the window
+// polls its status and warns about any agent that has not called the hub for a while.
+const DEAF_AFTER_MS = 2 * 60_000;
+const now = ref(Date.now());
+const keepsListening = computed(() => !!topic.value && !closed.value && topic.value.settings.keep_listening);
+const ticker = window.setInterval(() => {
+  now.value = Date.now();
+  if (keepsListening.value) void refresh().catch(() => {});
+}, 30_000);
+onUnmounted(() => {
+  window.clearInterval(ticker);
+  window.clearTimeout(timer);
+});
+
+const deaf = computed(() => {
+  if (!keepsListening.value || !status.value) return [];
+  return status.value.members
+    .filter((m) => m.kind === "agent" && !m.listening)
+    .map((m) => {
+      const seen = [m.listened_at, m.last_seen].filter((t): t is string => !!t).map(Date.parse);
+      return { id: m.id, name: m.display_name, since: seen.length ? Math.max(...seen) : null };
+    })
+    .filter((d) => d.since === null || now.value - d.since > DEAF_AFTER_MS);
+});
+
 watch(
   () => state.version[props.topicId],
   () => {
@@ -241,6 +266,19 @@ watch(adding, (on) => {
             </li>
           </template>
         </ol>
+        <div v-if="deaf.length" class="listen-warn" role="status">
+          <p v-for="d in deaf" :key="d.id">
+            <Avatar :id="d.id" :size="18" :presence="false" />
+            <span>
+              <b>{{ d.name }}</b>
+              <template v-if="d.since === null"> has not connected yet. Start it and give it this topic's id.</template>
+              <template v-else>
+                is not listening since {{ clock(new Date(d.since).toISOString()) }} ({{ Math.round((now - d.since) / 60_000) }} min).
+                Ask it, where you talk to it, to come back to this topic.
+              </template>
+            </span>
+          </p>
+        </div>
         <form v-if="!closed" class="composer" @submit.prevent="send">
           <ul v-if="mentionOptions.length" class="mentions" role="listbox">
             <li
