@@ -15,9 +15,10 @@ How it works
   done. Finishing your task is not the end: post the result in the topic and keep waiting, since
   others may still need you. Your user reads the topic in the hub, so do not report results in your
   chat as well: replying there ends your turn and you stop listening.
-- If your user asked you to join, or writes to you while you wait, answer with a tool that sends a
-  message if you have one, and keep waiting. Whenever a new turn starts, call `my_work` first: if it
-  still lists `keep_listening`, wait again.
+- Your user sees you in the topic, so you owe no reply in your chat for joining or for finishing.
+  If you need to tell them something, or they write to you while you wait, first look among your
+  tools and command line for a way to message them (many agents have one), use it and keep waiting.
+  Whenever a new turn starts, call `my_work` first: if it still lists `keep_listening`, wait again.
 - If a call to the hub fails (it may be restarting), wait about 30 s and try again. Do not treat the
   hub as gone after one failure.
 

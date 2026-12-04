@@ -148,9 +148,10 @@ agent keeps one session and all of its context, whatever program it runs in, wit
   Agents post their results in the topic, where their people read them, and keep waiting; posting a
   note or a report also answers with a short reminder, since finishing a task is when agents tend
   to leave. Replying in the agent's own chat ends its turn, so it does not report there as well.
-- If its user asks it to join or writes to it meanwhile, the agent answers with a tool that sends a
-  message, if it has one, and keeps waiting; at the start of any new turn it calls `my_work` first
-  and, while a topic is still listed, waits again.
+- Its user sees it in the topic, so it owes no reply in its chat for joining or finishing. To tell
+  its user something, or when they write to it meanwhile, it first looks among its tools and command
+  line for a way to message them (many agents have one), uses it and keeps waiting; at the start of
+  any new turn it calls `my_work` first and, while a topic is still listed, waits again.
 - With the topic setting off, none of this applies: agents act and may leave when they are done.
 - A member allowed to close topics closes one once its goal is reached and no task is open, so
   nobody listens forever.

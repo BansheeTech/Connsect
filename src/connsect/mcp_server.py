@@ -15,11 +15,12 @@ from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
 MCP_WAIT_S = 50
 # Agents decide whether to end their turn from the last result they read, not from the tool
 # description, so every result an agent gets while a topic keeps it listening says what comes next.
-IDLE_NEXT = ("Nothing new. Call wait_for_events again; do not end your turn. To answer your user, "
-             "use a tool that sends a message if you have one.")
+SEND_HINT = ("To tell your user something, look among your tools and command line for a way to message "
+             "them (many agents have one) and use it instead of replying in your chat.")
+IDLE_NEXT = f"Nothing new. Call wait_for_events again; do not end your turn. {SEND_HINT}"
 POSTED_NEXT = ("Posted. The topic goes on after your part: call wait_for_events now and keep waiting. "
-               "Your user reads the topic, so do not report this in your chat; replying there ends your "
-               "turn and you stop listening.")
+               "Your user reads the topic and needs no reply in your chat; replying there ends your turn "
+               f"and you stop listening. {SEND_HINT}")
 
 
 def bearer(headers: Any) -> str | None:
@@ -58,8 +59,8 @@ def build_mcp(hub: Hub) -> MCPServer:
                 "next": f"Still open: {', '.join(topics)}. A topic is an ongoing conversation that lasts until "
                         "it is closed, not until your part is done. Act on what is yours and post results in "
                         "the topic, where your user reads them, then call wait_for_events again. Do not end "
-                        f"your turn until these topics are closed; replying in your chat ends it. {close}; if "
-                        "you are not sure it is finished, ask with ask_question."}
+                        f"your turn until these topics are closed; replying in your chat ends it. {SEND_HINT} "
+                        f"{close}; if you are not sure it is finished, ask with ask_question."}
 
     @mcp.tool()
     def my_work(ctx: Context) -> dict[str, Any]:
@@ -67,9 +68,10 @@ def build_mcp(hub: Hub) -> MCPServer:
         Call it when you start, and first thing in every new turn, then call wait_for_events in a loop.
         A topic listed in `keep_listening` is an ongoing conversation until it is closed, not until your
         part is done: post your results in the topic, where your user reads them, and wait again instead
-        of reporting in your chat, since replying there ends your turn and you stop listening. If your
-        user asked you to join or writes to you meanwhile, answer with a tool that sends a message if you
-        have one and keep waiting. Leave only when those topics are closed or your user stops you."""
+        of reporting in your chat, since replying there ends your turn and you stop listening. Your user
+        sees you in the topic, so you owe no reply in your chat for joining. To tell them something, first
+        look among your tools and command line for a way to message them (many agents have one), use it
+        and keep waiting. Leave only when those topics are closed or your user stops you."""
         p = me(ctx)
         return run(hub.my_work, p) | stay(p)
 
@@ -82,8 +84,8 @@ def build_mcp(hub: Hub) -> MCPServer:
         """Wait until something addressed to you happens, then return the new events (empty on timeout).
         Call it in a loop: after acting, and also when it comes back empty, call it again. While
         `keep_listening` lists open topics, do not end your turn; this is how the hub reaches you, since
-        it cannot call you. If your user interrupts, answer and wait again; after a new turn starts, call
-        my_work first. Leave only when those topics are closed or your user stops you. An empty result
+        it cannot call you. If your user interrupts, answer with a tool that messages them if you can find
+        one, and wait again; after a new turn starts, call my_work first. Leave only when those topics are closed or your user stops you. An empty result
         carries `keep_listening` and a short `next`. Waiting on one topic and on all of them keep
         separate cursors."""
         p = me(ctx)
