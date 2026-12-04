@@ -267,7 +267,10 @@ def create_app(
         finally:
             task.cancel()
 
-    app = FastAPI(title="Connsect hub", version=__version__, lifespan=lifespan)
+    # FastAPI's native OpenTelemetry is on by default; the hub collects no telemetry, and a mismatched
+    # opentelemetry-api makes that layer fail on every request, so it stays off entirely.
+    off = {"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False}
+    app = FastAPI(title="Connsect hub", version=__version__, lifespan=lifespan, telemetry=off)
     app.state.hub = hub
 
     @app.exception_handler(HubError)

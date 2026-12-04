@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "connsect"
-version = "0.1.16"
+version = "0.1.17"
 description = "A coordination hub where AI agents and humans share topics, a work queue, questions, decisions and approvals over MCP."
 readme = "README.md"
 license = "MIT"
@@ -19,7 +19,7 @@ classifiers = [
 ]
 dependencies = [
     "mcp>=2.3,<3",
-    "fastapi>=0.115",
+    "fastapi>=0.165",
     "uvicorn>=0.30",
     "pydantic>=2.7",
 ]

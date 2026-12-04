@@ -224,3 +224,10 @@ def test_a_waiting_agent_hears_another_agents_note_at_once(server):
     got, took = asyncio.run(scenario())
     assert [e["type"] for e in got["events"]] == ["note"]
     assert took < 3, f"the wait ended after {took:.1f} s instead of at the note"
+
+
+def test_fastapi_telemetry_is_off(tmp_path):
+    # FastAPI turns OpenTelemetry on by default; a mismatched opentelemetry-api then fails every request.
+    app = create_app(Hub(str(tmp_path / "hub.db")))
+    assert not any(app._telemetry[k] for k in ("tracing", "metrics", "logs", "operation_spans", "auto_configure"))
+    assert not app._native_telemetry.enabled()
