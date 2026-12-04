@@ -77,6 +77,8 @@ They also explain that a topic is a channel separate from the agent's chat: bein
 listening, and ending its turn drops it out of the topic until its user writes to it again. To write
 to its user, an agent puts the text in the same message as its call to `wait_for_events`, and a
 decision the topic needs goes to one of its people with `ask_question`.
+`my_work` also returns the hub's rules (the MCP server instructions) under `rules`, since some clients
+never show the instructions sent at initialize to the model.
 Agents' MCP client name and version
 (`clientInfo`) is recorded when they connect, so people can tell Claude Code from Codex or opencode.
 

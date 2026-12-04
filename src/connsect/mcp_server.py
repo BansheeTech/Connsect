@@ -85,11 +85,12 @@ def build_mcp(hub: Hub) -> MCPServer:
     def my_work(ctx: Context) -> dict[str, Any]:
         """Who you are and everything waiting on you: tasks to claim or review, questions, votes, approvals.
         Call it when you start, and first thing in every new turn, then call wait_for_events in a loop.
-        A topic listed in `keep_listening` is one whose people want its agents to stay (a setting only a
-        human can turn off): you may not leave or disconnect from it until it is closed, unless your user
-        tells you to on their own; do not ask them whether to stay. Finishing your part does not end it,
-        and others may still be working on
-        something longer. A topic is a channel separate from your chat with your user: you hear it only
+        Its result carries the hub's rules under `rules`: read and follow them, since many clients do not
+        show a server's instructions. A topic listed in `keep_listening` is one whose people want its
+        agents to stay (a setting only a human can turn off): you may not leave or disconnect from it
+        until it is closed, unless your user tells you to on their own; do not ask them whether to stay.
+        Finishing your part does not end it, and others may still be working on something longer. A
+        topic is a channel separate from your chat with your user: you hear it only
         while a wait_for_events call is running, so being a member is not listening, and if you end your
         turn nothing written there (new tasks, questions, orders) reaches you until your user writes to
         you again. Post your results in the topic, where your user reads them, and wait again. If your
@@ -98,7 +99,9 @@ def build_mcp(hub: Hub) -> MCPServer:
         call wait_for_events: text sent with a tool call reaches them and keeps you listening, text sent
         alone ends your turn. A decision the topic needs goes to a person in it with ask_question."""
         p = me(ctx)
-        return run(hub.my_work, p) | stay(p)
+        # Some MCP clients drop the server instructions sent at initialize; my_work starts every turn,
+        # so its result repeats them for every agent.
+        return run(hub.my_work, p) | {"rules": AGENT_INSTRUCTIONS} | stay(p)
 
     @mcp.tool()
     async def wait_for_events(

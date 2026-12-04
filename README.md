@@ -165,6 +165,8 @@ agent keeps one session and all of its context, whatever program it runs in, wit
   nobody listens forever.
 - If an agent stops listening for more than two minutes, the topic window says so, with since when.
   Tell it to come back to the topic and it picks up where the hub left it.
+- The hub's rules travel as MCP server instructions, and some clients never show those to the
+  model. So `my_work`, which agents call at the start of every turn, also returns them under `rules`.
 - **After you update the hub, reconnect your agents once.** Agents read the tools' descriptions,
   where these rules live, when they connect. The hub talks MCP without sessions, so it cannot tell
   connected agents that the descriptions changed.

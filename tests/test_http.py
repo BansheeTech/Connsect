@@ -13,6 +13,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from connsect.api import create_app
 from connsect.hub import Hub
+from connsect.instructions import AGENT_INSTRUCTIONS
 
 
 def free_port() -> int:
@@ -161,7 +162,9 @@ def test_browser_session_with_csrf_header(server):
 def test_mcp_client_name_and_presence_are_visible(server):
     async def scenario():
         async with mcp_client(server["url"], server["hermes"]) as hermes:
-            await call(hermes, "my_work")
+            work = await call(hermes, "my_work")
+            # Clients that drop the initialize instructions still get the rules at the start of each turn.
+            assert work["rules"] == AGENT_INSTRUCTIONS
             listed = await call(hermes, "list_participants")
             return listed if isinstance(listed, list) else listed["result"]
 
