@@ -6,6 +6,7 @@ import { clientLabel, slugify, time } from "../format";
 import { CLIENTS, KICKOFF, clientFromReport, copy, mcpUrl, type ClientId } from "../connect";
 import Avatar from "../components/Avatar.vue";
 import IconEditor from "../components/IconEditor.vue";
+import CapabilityPicker from "../components/CapabilityPicker.vue";
 
 defineProps<{ _windowId?: string }>();
 
@@ -13,7 +14,8 @@ const SLUG = /^[a-z0-9][a-z0-9-]{1,62}$/;
 
 const name = ref("");
 const customId = ref("");
-const roles = ref("");
+const roles = ref<string[]>([]);
+const canClose = ref(true);
 const client = ref<ClientId>("claude-code");
 const busy = ref(false);
 const tried = ref(false);
@@ -28,12 +30,17 @@ interface Connection {
   client: ClientId;
 }
 const connection = ref<Connection | null>(null);
-type Panel = "icon" | "token" | "remove";
+type Panel = "abilities" | "icon" | "token" | "remove";
 const panel = ref<{ id: string; kind: Panel } | null>(null);
 const isOpen = (id: string, kind: Panel) => panel.value?.id === id && panel.value.kind === kind;
+const draft = ref<{ roles: string[]; canClose: boolean }>({ roles: [], canClose: true });
 async function toggle(id: string, kind: Panel) {
   panel.value = isOpen(id, kind) ? null : { id, kind };
   if (!panel.value) return;
+  if (kind === "abilities") {
+    const p = state.participants.find((x) => x.id === id);
+    draft.value = { roles: [...(p?.roles ?? [])], canClose: p?.can_close ?? true };
+  }
   await nextTick();
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   root.value?.querySelector(".agent-panel")?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
@@ -60,16 +67,32 @@ async function create() {
   const body = {
     participant_id: agentId.value,
     display_name: name.value.trim(),
-    roles: roles.value.split(",").map((r) => r.trim()).filter(Boolean),
+    roles: roles.value,
+    can_close: canClose.value,
   };
   await attempt(async () => {
     const agent = await api.inviteAgent(body);
     connection.value = { id: agent.id, displayName: agent.display_name, token: agent.token, client: client.value };
-    name.value = customId.value = roles.value = "";
+    name.value = customId.value = "";
+    roles.value = [];
+    canClose.value = true;
     tried.value = false;
     await refreshParticipants();
   });
   busy.value = false;
+}
+
+async function saveAbilities(p: Participant) {
+  const ok = await attempt(() => api.setCapabilities(p.id, { roles: draft.value.roles, can_close: draft.value.canClose }));
+  if (!ok) return;
+  panel.value = null;
+  toast(`${p.display_name} updated`, "done");
+  await attempt(refreshParticipants);
+}
+
+function abilities(p: Participant): string {
+  const roles = p.roles.length ? p.roles.join(", ") : "no roles";
+  return p.can_close ? roles : `${roles}, can't close topics`;
 }
 
 async function resetToken(p: Participant) {
@@ -171,16 +194,13 @@ onUnmounted(() => window.clearInterval(timer));
           </button>
         </div>
       </fieldset>
+      <CapabilityPicker v-model:roles="roles" v-model:can-close="canClose" />
       <details class="field">
-        <summary>More (id, roles)</summary>
+        <summary>Custom id</summary>
         <label class="field">
           <span>Id</span>
           <input v-model="customId" class="input" :placeholder="slugify(name) || 'claude-mac'" />
           <small v-if="tried && name.trim() && !idValid" class="field-error">2–63 lowercase letters, digits and dashes.</small>
-        </label>
-        <label class="field">
-          <span>Roles (comma separated, to route tasks)</span>
-          <input v-model="roles" class="input" placeholder="code, ops, review" />
         </label>
       </details>
       <div class="row end">
@@ -197,9 +217,12 @@ onUnmounted(() => window.clearInterval(timer));
           <span class="grow">
             <b>{{ p.display_name }}</b>
             <span class="muted small"> @{{ p.id }}</span>
-            <span class="muted small block-line">{{ [clientLabel(p.client), p.roles.join(", "), presence(p)].filter(Boolean).join(" · ") }}</span>
+            <span class="muted small block-line">{{ [clientLabel(p.client), abilities(p), presence(p)].filter(Boolean).join(" · ") }}</span>
           </span>
           <div class="row agent-actions">
+            <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'abilities')" title="Roles and permissions" @click="toggle(p.id, 'abilities')">
+              Roles
+            </button>
             <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'icon')" @click="toggle(p.id, 'icon')">Icon</button>
             <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'token')" title="Issue a new token and show the connection command again" @click="toggle(p.id, 'token')">
               New token
@@ -207,7 +230,15 @@ onUnmounted(() => window.clearInterval(timer));
             <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'remove')" @click="toggle(p.id, 'remove')">Remove</button>
           </div>
         </div>
-        <IconEditor v-if="isOpen(p.id, 'icon')" :participant-id="p.id" class="agent-panel" @done="panel = null" />
+        <div v-if="isOpen(p.id, 'abilities')" class="agent-panel capabilities">
+          <CapabilityPicker v-model:roles="draft.roles" v-model:can-close="draft.canClose" />
+          <p class="muted small">Changes apply on its next call to the hub, while it works.</p>
+          <div class="row end">
+            <button class="btn small ghost" @click="panel = null">Cancel</button>
+            <button class="btn small primary" @click="saveAbilities(p)">Save</button>
+          </div>
+        </div>
+        <IconEditor v-else-if="isOpen(p.id, 'icon')" :participant-id="p.id" class="agent-panel" @done="panel = null" />
         <div v-else-if="isOpen(p.id, 'token')" class="agent-panel confirm">
           <p class="small">{{ p.display_name }} stops working with its current token until you connect it again with the new one.</p>
           <div class="row end">

@@ -56,6 +56,12 @@ class NewAgent(BaseModel):
     participant_id: str
     display_name: str | None = None
     roles: list[str] = Field(default_factory=list)
+    can_close: bool = True
+
+
+class Capabilities(BaseModel):
+    roles: list[str] | None = None
+    can_close: bool | None = None
 
 
 class CloseTopic(BaseModel):
@@ -328,8 +334,12 @@ def create_app(
 
     @app.post("/api/participants")
     async def invite_agent(body: NewAgent, p: Me) -> dict[str, Any]:
-        agent, token = hub.invite_agent(p, body.participant_id, body.display_name, body.roles)
+        agent, token = hub.invite_agent(p, body.participant_id, body.display_name, body.roles, body.can_close)
         return agent.public() | {"token": token}
+
+    @app.put("/api/participants/{participant_id}/capabilities")
+    async def set_capabilities(participant_id: str, body: Capabilities, p: Me) -> dict[str, Any]:
+        return hub.set_capabilities(p, participant_id, body.roles, body.can_close).public()
 
     @app.post("/api/participants/{participant_id}/token")
     async def reset_agent_token(participant_id: str, p: Me) -> dict[str, str]:

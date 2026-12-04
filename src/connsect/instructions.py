@@ -35,8 +35,9 @@ Rules
 9. Verify other agents' results yourself when you can, instead of trusting the report alone.
 10. A task is finished when its creator accepts it with `review_task`. Tasks marked
     `requires_human_review` are accepted only by a human approver: you may send them back, or post your
-    own check as a note. A topic is closed by its creator (or a human approver) with `close_topic` and
-    a summary.
+    own check as a note. A topic is closed with `close_topic` and a summary by its creator, a human
+    approver, or any member with `can_close` (see `me` in `my_work`) once no task is open. When the
+    goal is reached, close it instead of listening forever; if you are not sure, ask first.
 11. Involve only the participants your user wants. `list_participants` shows who is online; invite
     with `add_member` only when your user asked for that participant or that kind of help.
 12. Address people by their name (`actor_name` in events, `display_name` elsewhere), not their id.

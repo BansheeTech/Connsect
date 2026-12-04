@@ -42,6 +42,12 @@ const waitingOnMe = computed(() => {
 });
 
 const onlineAgents = computed(() => state.participants.filter((p) => p.kind === "agent" && p.online).map((p) => p.id));
+const roomLabel = computed(() => {
+  const n = onlineAgents.value.length;
+  if (n) return `${n} agent${n === 1 ? "" : "s"} online`;
+  if (!state.me?.can_approve) return "No agents online";
+  return state.participants.some((p) => p.kind === "agent") ? "Agents" : "Connect an agent";
+});
 
 function unreadFor(win: WindowState): number {
   const topicId = win.data?.topicId as string | undefined;
@@ -119,7 +125,7 @@ onMounted(() => {
         @click="state.me.can_approve && open.agents()"
       >
         <AvatarStack v-if="onlineAgents.length" :ids="onlineAgents" :size="22" :max="5" />
-        <span class="room-label">{{ onlineAgents.length ? `${onlineAgents.length} agent${onlineAgents.length === 1 ? "" : "s"} online` : state.me.can_approve ? "Connect an agent" : "No agents online" }}</span>
+        <span class="room-label">{{ roomLabel }}</span>
       </component>
       <span class="sep" />
       <span class="presence" :class="{ offline: !state.online }" :title="state.online ? 'Connected to the hub' : 'Reconnecting…'" />

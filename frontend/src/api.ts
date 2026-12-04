@@ -4,6 +4,7 @@ export interface Participant {
   display_name: string;
   roles: string[];
   can_approve: boolean;
+  can_close: boolean;
   client?: string | null;
   icon?: Icon | null;
   last_seen?: string | null;
@@ -182,8 +183,10 @@ export const api = {
   signOut: () => call<{ ok: boolean }>("DELETE", "/api/session"),
   me: () => call<MyWork>("GET", "/api/me"),
   participants: () => call<Participant[]>("GET", "/api/participants"),
-  inviteAgent: (body: { participant_id: string; display_name: string; roles: string[] }) =>
+  inviteAgent: (body: { participant_id: string; display_name: string; roles: string[]; can_close: boolean }) =>
     call<Participant & { token: string }>("POST", "/api/participants", body),
+  setCapabilities: (id: string, body: { roles?: string[]; can_close?: boolean }) =>
+    call<Participant>("PUT", `/api/participants/${q(id)}/capabilities`, body),
   resetAgentToken: (id: string) => call<{ token: string }>("POST", `/api/participants/${q(id)}/token`),
   deleteAgent: (id: string) => call<{ ok: boolean }>("DELETE", `/api/participants/${q(id)}`),
   setName: (id: string, display_name: string) =>

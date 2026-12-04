@@ -41,9 +41,13 @@ def build_mcp(hub: Hub) -> MCPServer:
         topics = hub.listening_topics(p)
         if not topics:
             return {}
+        close = ("When a topic's goal is reached and none of its tasks is open, close it yourself with "
+                 "close_topic and a summary" if p.can_close else
+                 "When a topic's goal is reached, ask its creator to close it")
         return {"keep_listening": topics,
                 "next": f"Still open: {', '.join(topics)}. Act on what is yours, then call wait_for_events "
-                        "again. Do not end your turn until these topics are closed."}
+                        f"again. Do not end your turn until these topics are closed. {close}; if you are not "
+                        "sure it is finished, ask with ask_question."}
 
     @mcp.tool()
     def my_work(ctx: Context) -> dict[str, Any]:
@@ -226,7 +230,9 @@ def build_mcp(hub: Hub) -> MCPServer:
         summary: Annotated[str, Field(description="What was done, what was verified, what is left.")],
         cancel_open_tasks: bool = False,
     ) -> dict[str, Any]:
-        """Close a topic you opened, once its tasks are reviewed."""
+        """Close a topic once its goal is reached and its tasks are reviewed. Its creator can always close
+        it (and cancel what is left with cancel_open_tasks); any other member can when `can_close` is
+        true in my_work's `me` and no task is open."""
         return run(hub.close_topic, me(ctx), topic_id, summary, cancel_open_tasks)
 
     return mcp

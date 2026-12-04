@@ -90,6 +90,13 @@ def _check_slug(value: str, what: str) -> None:
         raise HubError(f"{what} {value!r} is reserved")
 
 
+def _clean_roles(roles: Iterable[str]) -> list[str]:
+    cleaned = sorted({r.strip().lower() for r in roles if r.strip()})
+    for r in cleaned:
+        _check_slug(r, "role")
+    return cleaned
+
+
 def _check_options(options: list[str]) -> list[str]:
     cleaned = [o.strip() for o in options]
     if not 2 <= len(cleaned) <= 6:
@@ -118,6 +125,7 @@ class Participant:
     wake_url: str | None
     client: str | None = None
     icon: dict[str, Any] | None = None
+    can_close: bool = True
 
     @property
     def is_approver(self) -> bool:
@@ -130,6 +138,7 @@ class Participant:
             "display_name": self.display_name,
             "roles": list(self.roles),
             "can_approve": self.can_approve,
+            "can_close": self.can_close,
             "client": self.client,
             "icon": self.icon,
         }
@@ -245,20 +254,23 @@ class Hub:
         roles: Iterable[str] = (),
         can_approve: bool = False,
         wake_url: str | None = None,
+        can_close: bool = True,
     ) -> tuple[Participant, str]:
         _check_slug(participant_id, "participant id")
         kind_ = Kind(kind)
         if can_approve and kind_ != Kind.HUMAN:
             raise HubError("only humans can approve")
+        roles_ = _clean_roles(roles)
         token = "cs_" + secrets.token_urlsafe(32)
         with self._tx():
             if self._participant(participant_id):
                 raise Conflict(f"participant {participant_id!r} already exists")
             self.db.execute(
-                "INSERT INTO participants (id, kind, display_name, roles, can_approve, token_hash, wake_url, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (participant_id, kind_.value, display_name or participant_id, store.dumps(sorted(set(roles))),
-                 int(can_approve), hash_token(token), wake_url, self.clock()),
+                "INSERT INTO participants"
+                " (id, kind, display_name, roles, can_approve, can_close, token_hash, wake_url, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (participant_id, kind_.value, display_name or participant_id, store.dumps(roles_),
+                 int(can_approve), int(can_close), hash_token(token), wake_url, self.clock()),
             )
         participant = self._participant(participant_id)
         assert participant is not None
@@ -273,11 +285,33 @@ class Hub:
         return token
 
     def invite_agent(
-        self, by: Participant, participant_id: str, display_name: str | None = None, roles: Iterable[str] = ()
+        self, by: Participant, participant_id: str, display_name: str | None = None, roles: Iterable[str] = (),
+        can_close: bool = True,
     ) -> tuple[Participant, str]:
         if not by.is_approver:
             raise Forbidden("only a human approver can add agents")
-        return self.add_participant(participant_id, Kind.AGENT.value, display_name, roles)
+        return self.add_participant(participant_id, Kind.AGENT.value, display_name, roles, can_close=can_close)
+
+    def set_capabilities(
+        self, by: Participant, participant_id: str, roles: Iterable[str] | None = None, can_close: bool | None = None
+    ) -> Participant:
+        """An approver changes what an agent may do while it works: its roles route tasks to it, and
+        `can_close` lets it close the topics it belongs to."""
+        target = self._participant(participant_id)
+        if target is None:
+            raise NotFound(f"no participant {participant_id!r}")
+        if not by.is_approver or target.kind != Kind.AGENT:
+            raise Forbidden("only a human approver can change an agent's roles and permissions")
+        with self._tx():
+            if roles is not None:
+                self.db.execute(
+                    "UPDATE participants SET roles = ? WHERE id = ?", (store.dumps(_clean_roles(roles)), participant_id)
+                )
+            if can_close is not None:
+                self.db.execute("UPDATE participants SET can_close = ? WHERE id = ?", (int(can_close), participant_id))
+        updated = self._participant(participant_id)
+        assert updated is not None
+        return updated
 
     def reset_agent_token(self, by: Participant, participant_id: str) -> str:
         """Agents only: people's tokens are reset from the command line, so no approver can take over
@@ -440,6 +474,7 @@ class Hub:
             wake_url=row["wake_url"],
             client=row["client"],
             icon=store.loads(row["icon"]) if row["icon"] else None,
+            can_close=bool(row["can_close"]),
         )
 
     def listening_topics(self, p: Participant) -> list[str]:
@@ -672,15 +707,18 @@ class Hub:
             topic = self._topic(p, topic_id)
             if topic["status"] == TopicStatus.CLOSED:
                 raise Conflict(f"topic {topic_id!r} is already closed")
-            if p.id != topic["created_by"] and not p.is_approver:
-                raise Forbidden("only the topic's creator or a human approver can close it")
+            owner = p.id == topic["created_by"] or p.is_approver
+            if not owner and not (p.can_close and self._is_member(p, topic_id)):
+                raise Forbidden("only the topic's creator, a human approver or a member allowed to close topics can close it")
             open_tasks = self.db.execute(
                 f"SELECT id FROM tasks WHERE topic_id = ? AND status IN ({','.join('?' * len(OPEN_TASK_STATUSES))})",
                 (topic_id, *[s.value for s in OPEN_TASK_STATUSES]),
             ).fetchall()
-            if open_tasks and not cancel_open_tasks:
+            if open_tasks and not (cancel_open_tasks and owner):
                 ids = [r["id"] for r in open_tasks]
-                raise Conflict(f"tasks {ids} are still open; review them first or pass cancel_open_tasks=true")
+                raise Conflict(f"tasks {ids} are still open; review them first" + (
+                    " or pass cancel_open_tasks=true" if owner else
+                    "; only the topic's creator or a human approver can cancel them"))
             now = self.clock()
             for r in open_tasks:
                 self.db.execute(

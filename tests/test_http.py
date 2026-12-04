@@ -178,3 +178,13 @@ def test_approver_adds_an_agent_from_the_web(server):
     assert asyncio.run(whoami(r.json()["token"])) == "deepseek"
     # Nobody resets a person's token from the web.
     assert httpx.post(f"{url}/api/participants/owner/token", headers=owner).status_code == 403
+
+    # Roles and the close permission change while the agent works, and only an approver changes them.
+    caps = f"{url}/api/participants/deepseek/capabilities"
+    change = {"roles": ["review", "docs"], "can_close": False}
+    assert httpx.put(caps, headers=claude, json=change).status_code == 403
+    r = httpx.put(caps, headers=owner, json=change)
+    assert r.status_code == 200, r.text
+    assert r.json()["roles"] == ["docs", "review"] and r.json()["can_close"] is False
+    r = httpx.put(caps, headers=owner, json={"can_close": True})
+    assert r.json()["roles"] == ["docs", "review"] and r.json()["can_close"] is True

@@ -228,14 +228,47 @@ def test_close_needs_reviewed_tasks_and_summary(hub: Hub, people):
     claude, hermes, _, _ = people
     hub.open_topic(claude, "tp", "T", members=["hermes"])
     hub.create_task(claude, "tp", "x", steps("a"))
-    with pytest.raises(Forbidden):
-        hub.close_topic(hermes, "tp", "done")
     with pytest.raises(Conflict, match="still open"):
         hub.close_topic(claude, "tp", "done")
+    # a member that is not the creator may close, but never cancel open tasks
+    with pytest.raises(Conflict, match="only the topic's creator"):
+        hub.close_topic(hermes, "tp", "done", cancel_open_tasks=True)
     closed = hub.close_topic(claude, "tp", "cancelled, not needed", cancel_open_tasks=True)
     assert closed["status"] == "closed"
     with pytest.raises(Conflict):
         hub.post_note(claude, "tp", "after close")
+
+
+def test_members_close_topics_unless_an_approver_takes_that_away(hub: Hub, people):
+    claude, hermes, deepseek, owner = people
+    hub.open_topic(owner, "chat", "Chat", members=["claude", "hermes"])
+    assert claude.can_close and claude.public()["can_close"]
+    hermes = hub.set_capabilities(owner, "hermes", can_close=False)
+    with pytest.raises(Forbidden, match="allowed to close"):
+        hub.close_topic(hermes, "chat", "done")
+    with pytest.raises(NotFound):
+        hub.close_topic(deepseek, "chat", "done")  # not a member
+    closed = hub.close_topic(claude, "chat", "goal reached")
+    assert closed["status"] == "closed" and closed["close_summary"] == "goal reached"
+
+
+def test_approver_edits_agent_roles_on_the_go(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(owner, "ops", "Ops", members=["claude", "hermes"])
+    task = hub.create_task(owner, "ops", "deploy", steps("a"), role="deploy")
+    with pytest.raises(Forbidden):
+        hub.claim_task(hermes, task["id"])
+    hermes = hub.set_capabilities(owner, "hermes", roles=["ops", " Deploy ", "deploy"])
+    assert hermes.roles == ("deploy", "ops")
+    hub.claim_task(hermes, task["id"])
+    assert hub.get_task(owner, task["id"])["claimed_by"] == "hermes"
+    assert hub.set_capabilities(owner, "hermes", roles=[]).roles == ()
+    with pytest.raises(Forbidden):
+        hub.set_capabilities(claude, "claude", roles=["ops"])  # an agent cannot grant itself anything
+    with pytest.raises(Forbidden):
+        hub.set_capabilities(owner, "owner", can_close=False)  # people are not edited here
+    with pytest.raises(HubError, match="role"):
+        hub.set_capabilities(owner, "hermes", roles=["no spaces"])
 
 
 def test_wait_wakes_up_on_new_event(hub: Hub, people):
@@ -465,6 +498,7 @@ def test_old_databases_get_new_columns(tmp_path):
     hub = Hub(path)
     assert hub.list_participants()[0]["client"] is None
     assert hub.list_participants()[0]["icon"] is None
+    assert hub.list_participants()[0]["can_close"] is True
 
 
 def test_delete_agent_leaves_topics_and_keeps_history(hub: Hub, people):

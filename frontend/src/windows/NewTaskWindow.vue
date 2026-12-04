@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api, type StepInput } from "../api";
-import { attempt, refreshWork, topicById } from "../state";
+import { attempt, refreshWork, state, topicById } from "../state";
 import { open, wm } from "../wm";
+import { roleHint } from "../roles";
 
 const props = defineProps<{ topicId: string; _windowId?: string }>();
 
@@ -15,6 +16,12 @@ const steps = ref<StepInput[]>([{ description: "", verify: "", needs_approval: f
 const busy = ref(false);
 
 const members = computed(() => topicById(props.topicId)?.members ?? []);
+/** Only roles some member has: a task for any other role could never be claimed. */
+const memberRoles = computed(() =>
+  [...new Set(state.participants.filter((p) => members.value.includes(p.id)).flatMap((p) => p.roles))].sort(),
+);
+const holders = (r: string) =>
+  state.participants.filter((p) => members.value.includes(p.id) && p.roles.includes(r)).map((p) => p.display_name);
 const topicRequiresHuman = computed(() => !!topicById(props.topicId)?.settings.require_human_review);
 const humanReview = ref(false);
 const valid = computed(
@@ -73,7 +80,13 @@ async function submit() {
         <option value="" disabled>Choose a member</option>
         <option v-for="m in members" :key="m" :value="m">{{ m }}</option>
       </select>
-      <input v-if="target === 'role'" v-model="role" class="input" placeholder="ops" />
+      <template v-if="target === 'role'">
+        <select v-if="memberRoles.length" v-model="role" class="input">
+          <option value="" disabled>Choose a role</option>
+          <option v-for="r in memberRoles" :key="r" :value="r">{{ r }}{{ roleHint(r) ? ` (${roleHint(r)})` : "" }}: {{ holders(r).join(", ") }}</option>
+        </select>
+        <p v-else class="muted small">No member of this topic has a role yet. Give roles in Agents.</p>
+      </template>
     </fieldset>
     <fieldset class="field">
       <legend>Steps</legend>
