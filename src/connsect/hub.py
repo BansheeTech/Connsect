@@ -1,5 +1,6 @@
 """Every rule of the protocol. Public methods take the acting Participant first and run
-synchronously on the event loop thread (SQLite calls are short); only `wait` awaits."""
+synchronously (SQLite calls are short); only `wait` awaits. REST routes call them on the event loop
+and MCP tools from worker threads, so every statement holds the hub's lock (see store.SerialConnection)."""
 
 from __future__ import annotations
 
@@ -12,10 +13,9 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from . import store
 from .models import (
@@ -34,26 +34,12 @@ from .models import (
 SYSTEM_ACTOR = "hub"
 MAX_WAIT_S = 300
 SWEEP_EVERY_S = 5.0
-WAKE_COOLDOWN_S = 30.0
 SESSION_TTL_S = 30 * 86400
 ONLINE_WINDOW_S = 120.0
 LISTEN_GRACE_S = 60.0  # between two waits an agent still counts as listening
 SUMMARY_MAX = 600
 EVIDENCE_PREVIEW = 160
 ICON_COLORS = 10  # must match HUES in frontend/src/identity.ts
-WAKE_TYPES = {
-    "topic.opened",
-    "member.added",
-    "task.created",
-    "task.reviewed",
-    "question.asked",
-    "approval.requested",
-    "approval.decided",
-    "proposal.opened",
-    "note",
-    "topic.closed",
-}
-WAKE_URL_MAX = 500
 
 
 class HubError(Exception):
@@ -106,18 +92,6 @@ def _signal(event: asyncio.Event, loop: asyncio.AbstractEventLoop) -> None:
             loop.call_soon_threadsafe(event.set)
 
 
-def _check_wake_url(url: str) -> None:
-    """Printable ASCII only: no spaces or control characters that could split a request."""
-    try:
-        host = urlsplit(url).hostname
-    except ValueError:
-        host = None
-    if len(url) > WAKE_URL_MAX or not re.fullmatch(r"https?://[!-~]+", url) or not host:
-        raise HubError(
-            f"a wake-up URL starts with https:// or http://, has a host, and is at most {WAKE_URL_MAX} characters"
-        )
-
-
 def _clean_roles(roles: Iterable[str]) -> list[str]:
     cleaned = sorted({r.strip().lower() for r in roles if r.strip()})
     for r in cleaned:
@@ -150,11 +124,9 @@ class Participant:
     display_name: str
     roles: tuple[str, ...]
     can_approve: bool
-    wake_url: str | None
     client: str | None = None
     icon: dict[str, Any] | None = None
     can_close: bool = True
-    wake_secret: str | None = field(default=None, repr=False)
 
     @property
     def is_approver(self) -> bool:
@@ -168,28 +140,22 @@ class Participant:
             "roles": list(self.roles),
             "can_approve": self.can_approve,
             "can_close": self.can_close,
-            "wakes": bool(self.wake_url),
             "client": self.client,
             "icon": self.icon,
         }
 
 
-WakeHook = Callable[[Participant, dict[str, Any]], None]
-
-
 class Hub:
     def __init__(self, db_path: str = ":memory:", clock: Callable[[], float] = time.time):
-        self.db = store.connect(db_path)
-        self.clock = clock
-        self.wake_hook: WakeHook | None = None
         self._lock = threading.RLock()
+        self.db = store.SerialConnection(store.connect(db_path), self._lock)
+        self.clock = clock
         self._depth = 0
         self._new_events: list[dict[str, Any]] = []
         # Each wait's signal with the loop it waits on: events also come from MCP tools, which run in
         # worker threads, and an asyncio.Event may only be set from its own loop.
         self._waiters: dict[asyncio.Event, asyncio.AbstractEventLoop] = {}
         self._waiting: Counter[str] = Counter()
-        self._last_wake: dict[str, float] = {}
         self._waited: dict[str, float] = {}
 
     @contextmanager
@@ -238,32 +204,6 @@ class Hub:
             return
         for waiter, loop in list(self._waiters.items()):
             _signal(waiter, loop)
-        if self.wake_hook is None:
-            return
-        for event in events:
-            if event["type"] not in WAKE_TYPES:
-                continue
-            for pid in self._recipients(event):
-                if self._waiting[pid]:
-                    continue
-                p = self._participant(pid)
-                if p is None or not p.wake_url:
-                    continue
-                now = self.clock()
-                if now - self._last_wake.get(pid, 0.0) < WAKE_COOLDOWN_S:
-                    continue
-                self._last_wake[pid] = now
-                self.wake_hook(p, self._public_event(event))
-
-    def _recipients(self, event: dict[str, Any]) -> set[str]:
-        if event["audience"]:
-            ids = set(event["audience"])
-        elif event["topic_id"]:
-            ids = set(self._members(event["topic_id"]))
-        else:
-            ids = set()
-        ids.discard(event["actor"])
-        return ids
 
     def _public_event(self, event: dict[str, Any]) -> dict[str, Any]:
         """`actor_name` lets agents address people by name rather than by id."""
@@ -285,7 +225,6 @@ class Hub:
         display_name: str | None = None,
         roles: Iterable[str] = (),
         can_approve: bool = False,
-        wake_url: str | None = None,
         can_close: bool = True,
     ) -> tuple[Participant, str]:
         _check_slug(participant_id, "participant id")
@@ -293,18 +232,16 @@ class Hub:
         if can_approve and kind_ != Kind.HUMAN:
             raise HubError("only humans can approve")
         roles_ = _clean_roles(roles)
-        if wake_url:
-            _check_wake_url(wake_url)
         token = "cs_" + secrets.token_urlsafe(32)
         with self._tx():
             if self._participant(participant_id):
                 raise Conflict(f"participant {participant_id!r} already exists")
             self.db.execute(
                 "INSERT INTO participants"
-                " (id, kind, display_name, roles, can_approve, can_close, token_hash, wake_url, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " (id, kind, display_name, roles, can_approve, can_close, token_hash, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (participant_id, kind_.value, display_name or participant_id, store.dumps(roles_),
-                 int(can_approve), int(can_close), hash_token(token), wake_url, self.clock()),
+                 int(can_approve), int(can_close), hash_token(token), self.clock()),
             )
         participant = self._participant(participant_id)
         assert participant is not None
@@ -346,52 +283,6 @@ class Hub:
         updated = self._participant(participant_id)
         assert updated is not None
         return updated
-
-    def rotate_wake_secret(self, participant_id: str) -> str:
-        """The key the hub signs wake-ups with. It is kept in clear, because signing needs it, but it only
-        proves that a wake-up came from this hub: it gives no access to the hub or to the agent."""
-        secret = "whsec_" + secrets.token_urlsafe(32)
-        with self._tx():
-            cur = self.db.execute("UPDATE participants SET wake_secret = ? WHERE id = ?", (secret, participant_id))
-            if cur.rowcount == 0:
-                raise NotFound(f"no participant {participant_id!r}")
-        return secret
-
-    def wake_target(self, by: Participant, participant_id: str) -> Participant:
-        """The agent whose wake-up an approver is about to change or test."""
-        target = self._participant(participant_id)
-        if target is None:
-            raise NotFound(f"no participant {participant_id!r}")
-        if not by.is_approver or target.kind != Kind.AGENT:
-            raise Forbidden("only a human approver can set an agent's wake-up")
-        return target
-
-    def set_wake(self, by: Participant, participant_id: str, url: str | None) -> tuple[Participant, str | None]:
-        """Returns the signing secret when it is new, the only time it is shown. Removing the URL also
-        drops the secret, so a later URL starts with a fresh one."""
-        target = self.wake_target(by, participant_id)
-        url = (url or "").strip() or None
-        secret = None
-        if url is None:
-            with self._tx():
-                self.db.execute(
-                    "UPDATE participants SET wake_url = NULL, wake_secret = NULL WHERE id = ?", (participant_id,)
-                )
-        else:
-            _check_wake_url(url)
-            with self._tx():
-                self.db.execute("UPDATE participants SET wake_url = ? WHERE id = ?", (url, participant_id))
-            if not target.wake_secret:
-                secret = self.rotate_wake_secret(participant_id)
-        updated = self._participant(participant_id)
-        assert updated is not None
-        return updated, secret
-
-    def reset_wake_secret(self, by: Participant, participant_id: str) -> str:
-        target = self.wake_target(by, participant_id)
-        if not target.wake_url:
-            raise HubError("set a wake-up URL first")
-        return self.rotate_wake_secret(participant_id)
 
     def reset_agent_token(self, by: Participant, participant_id: str) -> str:
         """Agents only: people's tokens are reset from the command line, so no approver can take over
@@ -530,13 +421,7 @@ class Hub:
                 self.db.execute("DELETE FROM sessions WHERE secret_hash = ?", (hash_token(secret),))
 
     def directory(self, p: Participant) -> list[dict[str, Any]]:
-        """Approvers also see where each agent is woken up; nobody sees the signing secrets."""
-        people = self.list_participants()
-        if p.is_approver:
-            urls = {r["id"]: r["wake_url"] for r in self.db.execute("SELECT id, wake_url FROM participants")}
-            for person in people:
-                person["wake_url"] = urls.get(person["id"])
-        return people
+        return self.list_participants()
 
     def _touch(self, p: Participant) -> None:
         now = self.clock()
@@ -557,11 +442,9 @@ class Hub:
             display_name=row["display_name"],
             roles=tuple(store.loads(row["roles"])),
             can_approve=bool(row["can_approve"]),
-            wake_url=row["wake_url"],
             client=row["client"],
             icon=store.loads(row["icon"]) if row["icon"] else None,
             can_close=bool(row["can_close"]),
-            wake_secret=row["wake_secret"],
         )
 
     def listening_topics(self, p: Participant) -> list[str]:

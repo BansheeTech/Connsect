@@ -52,7 +52,9 @@ def build_mcp(hub: Hub) -> MCPServer:
     @mcp.tool()
     def my_work(ctx: Context) -> dict[str, Any]:
         """Who you are and everything waiting on you: tasks to claim or review, questions, votes, approvals.
-        Call it when you start."""
+        Call it when you start, then call wait_for_events in a loop. While `keep_listening` lists open
+        topics, do not end your turn: act on what is yours and wait again. Leave only when those topics
+        are closed or your user stops you."""
         p = me(ctx)
         return run(hub.my_work, p) | stay(p)
 
@@ -63,7 +65,10 @@ def build_mcp(hub: Hub) -> MCPServer:
         timeout_s: Annotated[int, Field(ge=0, le=300, description="How long to wait for something new (at most 50 s).")] = 50,
     ) -> dict[str, Any]:
         """Wait until something addressed to you happens, then return the new events (empty on timeout).
-        Waiting on one topic and on all of them keep separate cursors."""
+        Call it in a loop: after acting, and also when it comes back empty, call it again. While
+        `keep_listening` lists open topics, do not end your turn; this is how the hub reaches you, since
+        it cannot call you. Leave only when those topics are closed or your user stops you. Waiting on
+        one topic and on all of them keep separate cursors."""
         p = me(ctx)
         try:
             # Proxies and MCP clients cut longer requests; the agent simply waits again.

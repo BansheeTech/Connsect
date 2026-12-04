@@ -34,15 +34,11 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_participant_add(args: argparse.Namespace) -> int:
-    hub = _hub(args.db)
-    participant, token = hub.add_participant(
-        args.id, args.kind, args.name, args.role or [], args.can_approve, args.wake_url
+    participant, token = _hub(args.db).add_participant(
+        args.id, args.kind, args.name, args.role or [], args.can_approve
     )
     print(json.dumps(participant.public(), indent=2))
     print(f"\nToken (shown only now, store it in a secret manager):\n{token}", file=sys.stderr)
-    if args.wake_url:
-        secret = hub.rotate_wake_secret(participant.id)
-        print(f"\nWake-up signing secret (shown only now; set it on the receiver):\n{secret}", file=sys.stderr)
     return 0
 
 
@@ -120,7 +116,6 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--name", help="display name")
     add.add_argument("--role", action="append", help="role for task routing, e.g. ops. Repeatable.")
     add.add_argument("--can-approve", action="store_true", help="humans only: may approve risky steps")
-    add.add_argument("--wake-url", help="webhook called when something arrives and the participant is not waiting")
     add.add_argument("--db", default=DEFAULT_DB)
     add.set_defaults(func=cmd_participant_add)
     lst = part.add_parser("list")

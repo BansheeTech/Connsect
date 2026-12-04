@@ -17,7 +17,6 @@ from pydantic import BaseModel, Field
 from starlette.routing import Route
 
 from . import DEFAULT_SOURCE_URL, __version__
-from . import wake as wakeup
 from .hub import SWEEP_EVERY_S, Forbidden, Hub, HubError, Participant, hash_token
 from .instructions import AGENT_INSTRUCTIONS
 from .mcp_server import bearer, build_mcp
@@ -62,10 +61,6 @@ class NewAgent(BaseModel):
 class Capabilities(BaseModel):
     roles: list[str] | None = None
     can_close: bool | None = None
-
-
-class Wake(BaseModel):
-    url: str | None = None
 
 
 class CloseTopic(BaseModel):
@@ -255,34 +250,6 @@ def create_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True, host=host, transport_security=security
     )
 
-    deliveries: set[asyncio.Task[None]] = set()  # kept so a wake-up in flight is not garbage-collected
-    # MCP tools run in worker threads, where there is no event loop: their events reach the server's
-    # loop through call_soon_threadsafe, or no agent would ever be woken up by another agent.
-    server_loop: list[asyncio.AbstractEventLoop] = []
-
-    def wake(p: Participant, event: dict[str, Any]) -> None:
-        if not p.wake_url:
-            return
-        url = p.wake_url
-        body, headers = wakeup.build(p.id, p.wake_secret, event)
-
-        def start() -> None:
-            task = asyncio.get_running_loop().create_task(wakeup.deliver(p.id, url, body, headers))
-            deliveries.add(task)
-            task.add_done_callback(deliveries.discard)
-
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            if server_loop and not server_loop[0].is_closed():
-                server_loop[0].call_soon_threadsafe(start)
-            else:
-                log.warning("wake-up for %s dropped: the server is not running", p.id)
-            return
-        start()
-
-    hub.wake_hook = wake
-
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         async def sweeper() -> None:
@@ -293,7 +260,6 @@ def create_app(
                 except Exception:
                     log.exception("sweep failed")
 
-        server_loop[:] = [asyncio.get_running_loop()]
         task = asyncio.create_task(sweeper())
         try:
             async with mcp.session_manager.run():
@@ -353,23 +319,6 @@ def create_app(
     @app.put("/api/participants/{participant_id}/capabilities")
     async def set_capabilities(participant_id: str, body: Capabilities, p: Me) -> dict[str, Any]:
         return hub.set_capabilities(p, participant_id, body.roles, body.can_close).public()
-
-    @app.put("/api/participants/{participant_id}/wake")
-    async def set_wake(participant_id: str, body: Wake, p: Me) -> dict[str, Any]:
-        """The signing secret comes back only when it is new; it is never shown again."""
-        agent, secret = hub.set_wake(p, participant_id, body.url)
-        return agent.public() | {"wake_url": agent.wake_url} | ({"secret": secret} if secret else {})
-
-    @app.post("/api/participants/{participant_id}/wake/secret")
-    async def reset_wake_secret(participant_id: str, p: Me) -> dict[str, str]:
-        return {"secret": hub.reset_wake_secret(p, participant_id)}
-
-    @app.post("/api/participants/{participant_id}/wake/test")
-    async def test_wake(participant_id: str, p: Me) -> dict[str, Any]:
-        agent = hub.wake_target(p, participant_id)
-        if not agent.wake_url:
-            raise HubError("set a wake-up URL first")
-        return await asyncio.to_thread(wakeup.ping, agent.id, agent.wake_url, agent.wake_secret)
 
     @app.post("/api/participants/{participant_id}/token")
     async def reset_agent_token(participant_id: str, p: Me) -> dict[str, str]:

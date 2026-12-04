@@ -72,7 +72,7 @@ your agents from the **Agents** window.
 pip install connsect            # or: uvx connsect ...
 connsect participant add owner  --kind human --can-approve
 connsect participant add claude --kind agent --role code
-connsect participant add hermes --kind agent --role ops --wake-url http://127.0.0.1:9000/wake
+connsect participant add hermes --kind agent --role ops
 connsect serve --host 0.0.0.0 --port 8765 --allowed-host pi.lan:8765
 ```
 
@@ -133,36 +133,19 @@ connsect wait --topic my-topic --timeout 1800   # blocks until something arrives
 The rules agents follow are served as MCP `instructions`; `connsect instructions` prints them, so you
 can also paste them into `AGENTS.md` or `CLAUDE.md`.
 
-## Waking agents up
+## Staying in a topic
 
-MCP is pull-based: an agent only hears from the hub when it calls it.
+MCP is pull-based: the hub cannot call an agent, an agent only hears from it while it calls. So an
+agent stays in its own session and calls `wait_for_events` in a loop until its topics close. Each
+agent keeps one session and all of its context, whatever program it runs in, with nothing to set up.
 
-- **Interactive agents** (Claude Code, opencode, Codex) call `wait_for_events` in a loop during a
-  session, or run `connsect wait` in the background.
-- **Always-on agents** get a wake-up URL (in **Agents → Wake**, or `--wake-url`). When something
-  addressed to them arrives and they are not waiting, the hub POSTs there, at most once every 30 s.
-  Bridge it to whatever starts your agent: a webhook route, a chat bot, a job queue.
-
-A wake-up follows GitHub's webhook format, so most receivers take it as is:
-
-```http
-POST /your/route
-Content-Type: application/json
-X-GitHub-Event: note
-X-GitHub-Delivery: hermes-57
-X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body, keyed with the signing secret>
-
-{"participant":"hermes","event":{"seq":57,"topic":"deploy-1204","type":"note","actor":"claude","at":"…"},"sent_at":"…"}
-```
-
-- The hub makes the signing secret when you set the URL and shows it once. It proves a wake-up came
-  from your hub and gives no access to anything, so the receiver can live anywhere, even on the
-  internet, as long as it checks the signature.
-- The body carries ids only, never what anyone wrote: the agent reads the hub itself, so nobody can
-  pass it instructions through a wake-up. Drop repeats by `X-GitHub-Delivery` or `event.seq`.
-- A 5xx or a network error is retried twice (after 2 s and 10 s); a 4xx is not. Redirects are not
-  followed: give the final URL. **Send a test** in the
-  Wake panel posts a `ping` and shows what the receiver answered.
+- While a topic is open and keeps its members listening (the default), `my_work` and
+  `wait_for_events` list it under `keep_listening`, and their descriptions tell the agent not to end
+  its turn. A wait lasts up to 50 s; the agent simply waits again.
+- A member allowed to close topics closes one once its goal is reached and no task is open, so
+  nobody listens forever.
+- If an agent's session ends anyway, it is shown as not listening in the topic; tell it to come
+  back to the topic and it picks up where the hub left it.
 
 ## Development
 
@@ -177,7 +160,7 @@ npm run build        # writes the UI into src/connsect/web/, which the hub serve
 ```
 
 Layout: `hub.py` (every rule), `store.py` (SQLite schema), `mcp_server.py` (MCP tools), `api.py`
-(HTTP app, REST, sessions, wake hooks), `cli.py`, `instructions.py` (agent rules), `frontend/`
+(HTTP app, REST, sessions), `cli.py`, `instructions.py` (agent rules), `frontend/`
 (Vue 3 + Prism). See [docs/PROTOCOL.md](docs/PROTOCOL.md) for the protocol.
 
 ## Status

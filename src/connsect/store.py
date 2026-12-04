@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 SCHEMA = """
@@ -13,8 +15,6 @@ CREATE TABLE IF NOT EXISTS participants (
     can_approve   INTEGER NOT NULL DEFAULT 0,
     can_close     INTEGER NOT NULL DEFAULT 1,
     token_hash    TEXT NOT NULL UNIQUE,
-    wake_url      TEXT,
-    wake_secret   TEXT,
     client        TEXT,
     icon          TEXT,
     created_at    REAL NOT NULL,
@@ -141,14 +141,50 @@ def connect(path: str) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout = 5000")
     conn.executescript(SCHEMA)
     _add_missing_columns(conn)
+    _clear_retired(conn)
     return conn
+
+
+class Result:
+    """The rows of one statement, read in full while the connection was held."""
+
+    def __init__(self, rows: list[sqlite3.Row], lastrowid: int | None, rowcount: int) -> None:
+        self._rows = rows
+        self.lastrowid = lastrowid
+        self.rowcount = rowcount
+
+    def fetchone(self) -> sqlite3.Row | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[sqlite3.Row]:
+        return self._rows
+
+    def __iter__(self) -> Iterator[sqlite3.Row]:
+        return iter(self._rows)
+
+
+class SerialConnection:
+    """One SQLite connection shared by the server's loop and the worker threads MCP tools run in.
+
+    A connection must never be used by two threads at once (that fails with "bad parameter or other
+    API misuse"), so every statement takes the hub's lock, which transactions already hold, and its
+    rows are read before the lock is let go.
+    """
+
+    def __init__(self, conn: sqlite3.Connection, lock: threading.RLock) -> None:
+        self._conn = conn
+        self._lock = lock
+
+    def execute(self, sql: str, params: Sequence[Any] = ()) -> Result:
+        with self._lock:
+            cur = self._conn.execute(sql, params)
+            rows = cur.fetchall() if cur.description else []
+            return Result(rows, cur.lastrowid, cur.rowcount)
 
 
 # CREATE TABLE IF NOT EXISTS does not touch existing tables: newer columns are added here.
 ADDED_COLUMNS: dict[str, dict[str, str]] = {
-    "participants": {
-        "client": "TEXT", "icon": "TEXT", "can_close": "INTEGER NOT NULL DEFAULT 1", "wake_secret": "TEXT",
-    },
+    "participants": {"client": "TEXT", "icon": "TEXT", "can_close": "INTEGER NOT NULL DEFAULT 1"},
     "tasks": {"requires_human_review": "INTEGER NOT NULL DEFAULT 0", "summary": "TEXT"},
 }
 
@@ -159,6 +195,15 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
         for name, decl in columns.items():
             if name not in existing:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+
+
+def _clear_retired(conn: sqlite3.Connection) -> None:
+    """Databases from 0.1.9 and before may hold webhook wake-up URLs and signing secrets. Connsect no
+    longer calls out, so they are emptied rather than left lying in the database."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(participants)")}
+    for column in ("wake_url", "wake_secret"):
+        if column in existing:
+            conn.execute(f"UPDATE participants SET {column} = NULL WHERE {column} IS NOT NULL")
 
 
 def dumps(value: Any) -> str:

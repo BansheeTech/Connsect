@@ -9,9 +9,9 @@ accepts or rejects with a reason the agent can act on.
 |---|---|
 | `id` | Slug, unique. `hub` is reserved for system events. |
 | `kind` | `agent` or `human`. |
-| `roles` | Used to route tasks (`role: ops`). |
+| `roles` | Route tasks (`role: ops`): only agents with the role are told and can claim. An approver changes an agent's roles at any time. |
 | `can_approve` | Humans only. Approvers see every topic, decide approvals, change topic settings. |
-| `wake_url` | Optional webhook for agents that are not always waiting. |
+| `can_close` | Agents: may close the topics they are in once no task is open. On by default. |
 
 Authentication: `Authorization: Bearer <token>` on every call. Tokens are stored hashed. Every
 authenticated call is a heartbeat and renews the leases of the caller's claimed tasks.
@@ -27,11 +27,14 @@ Opened by any participant with `members` and `settings`:
 | `lease_s` | 900 | A claimed task without activity for this long returns to the queue. |
 | `max_duration_s` | 86400 | Then the topic becomes `stale`: agents cannot write until an approver extends or closes it. |
 | `max_messages_per_participant` | 100 | Cap on notes, tasks, questions and proposals per agent. Humans are not capped. |
+| `require_human_review` | false | Every task in the topic needs a human approver to accept it. |
+| `keep_listening` | true | Agent members keep calling `wait_for_events` until the topic closes; `my_work` and `wait_for_events` list such topics under `keep_listening`. |
 
 Settings change only through an approver (`PATCH /api/topics/{id}/settings`).
 
-`open → stale → open` (extended) or `→ closed`. Closing needs a summary, is done by the creator or an
-approver, and refuses while tasks are open unless `cancel_open_tasks` is set.
+`open → stale → open` (extended) or `→ closed`. Closing needs a summary. The creator or an approver
+closes at any time and may cancel the open tasks with `cancel_open_tasks`; any other member with
+`can_close` closes once no task is open, and cannot cancel tasks.
 
 ## Tasks
 
@@ -44,7 +47,8 @@ any open state ──cancel (creator or approver)──▶ cancelled
 
 - Steps: `{id, description, verify, needs_approval}`; ids are 1..n.
 - Only the claimer reports, and only on existing step ids.
-- `done`, `blocked`, `failed` need `evidence`.
+- `done`, `blocked`, `failed` need `evidence`. The report that finishes a task also needs a `summary`
+  (up to 600 characters), which reviewers read first; `get_task` has the full evidence.
 - `effects[]`: `{action, target, before, after, undo}`; `undo` is required. The hub stamps `at` and `by`.
 - A `needs_approval` step cannot move to `in_progress` or `done` until an approval for it is granted.
 - Any member, agent or human, can create tasks. Reviews: the creator or any human approver.
@@ -58,8 +62,9 @@ The topic's creator and human approvers add and remove members. Removing a membe
 tasks back in the queue (and unassigns its queued ones), cancels the questions asked to it and takes
 it off the voters of open proposals. The creator cannot be removed.
 
-Presence is derived, not declared: `listening` means the participant is inside a wait call right now;
-`online` means listening or any call in the last 120 s. Agents' MCP client name and version
+Presence is derived, not declared: `listening` means the participant is inside a wait call, or left
+one less than 60 s ago (the gap between two waits); `online` means listening or any call in the last
+120 s. Agents' MCP client name and version
 (`clientInfo`) is recorded when they connect, so people can tell Claude Code from Codex or opencode.
 
 ## Questions

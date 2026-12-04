@@ -309,45 +309,6 @@ def test_wait_wakes_up_on_an_event_from_another_thread(people, tmp_path):
     assert took < 1.5, f"the wait ended after {took:.1f} s, at a sweep instead of at the event"
 
 
-def test_wake_hook_fires_for_absent_participants(hub: Hub, people):
-    hub.add_participant("pi-agent", "agent", wake_url="http://example.invalid/wake")
-    claude = people[0]
-    woken = []
-    hub.wake_hook = lambda p, e: woken.append((p.id, e["type"]))
-    hub.open_topic(claude, "tp", "T", members=["pi-agent"])
-    assert woken == [("pi-agent", "topic.opened")]
-    woken.clear()
-    hub._last_wake.clear()
-    hub.close_topic(claude, "tp", "done")
-    assert woken == [("pi-agent", "topic.closed")]
-
-
-def test_approver_sets_an_agents_wake_up(hub: Hub, people):
-    claude, _, _, owner = people
-    with pytest.raises(Forbidden):
-        hub.set_wake(claude, "claude", "https://example.com/hook")  # an agent cannot point the hub anywhere
-    with pytest.raises(Forbidden):
-        hub.set_wake(owner, "owner", "https://example.com/hook")  # people are not woken up
-    for bad in ("ftp://example.com/hook", "https://exa mple.com/", "https://x.com/\r\nX-Evil: 1",
-                "https://", "http://[::1/", "file:///etc/passwd"):
-        with pytest.raises(HubError, match="https://"):
-            hub.set_wake(owner, "hermes", bad)
-    agent, secret = hub.set_wake(owner, "hermes", "https://example.com/hook")
-    assert secret.startswith("whsec_") and agent.wake_secret == secret
-    assert agent.public()["wakes"] is True and "wake_secret" not in agent.public()
-    # changing the URL keeps the secret, so the receiver does not need a new one
-    agent, again = hub.set_wake(owner, "hermes", "https://example.com/other")
-    assert again is None and agent.wake_secret == secret
-    assert hub.reset_wake_secret(owner, "hermes") != secret
-    seen = {p["id"]: p for p in hub.directory(owner)}
-    assert seen["hermes"]["wake_url"] == "https://example.com/other"
-    assert "wake_url" not in {p["id"]: p for p in hub.directory(claude)}["hermes"]
-    agent, _ = hub.set_wake(owner, "hermes", None)
-    assert agent.wake_url is None and agent.wake_secret is None
-    with pytest.raises(HubError, match="URL first"):
-        hub.reset_wake_secret(owner, "hermes")
-
-
 def test_agents_keep_listening_until_the_topic_closes(hub: Hub, people):
     claude, hermes, _, owner = people
     hub.open_topic(owner, "stay", "Stay", members=["claude", "hermes"])
@@ -544,13 +505,18 @@ def test_old_databases_get_new_columns(tmp_path):
     old.execute("CREATE TABLE participants (id TEXT PRIMARY KEY, kind TEXT NOT NULL, display_name TEXT NOT NULL,"
                 " roles TEXT NOT NULL DEFAULT '[]', can_approve INTEGER NOT NULL DEFAULT 0, token_hash TEXT NOT NULL"
                 " UNIQUE, wake_url TEXT, created_at REAL NOT NULL, last_seen_at REAL)")
-    old.execute("INSERT INTO participants VALUES ('ana', 'human', 'Ana', '[]', 1, 'h', NULL, 0, NULL)")
+    old.execute("INSERT INTO participants VALUES ('ana', 'human', 'Ana', '[]', 1, 'h', 'http://x/wake', 0, NULL)")
+    old.execute("ALTER TABLE participants ADD COLUMN wake_secret TEXT")  # as 0.1.9 left it
+    old.execute("UPDATE participants SET wake_secret = 'whsec_old'")
     old.commit()
     old.close()
     hub = Hub(path)
     assert hub.list_participants()[0]["client"] is None
     assert hub.list_participants()[0]["icon"] is None
     assert hub.list_participants()[0]["can_close"] is True
+    # webhook wake-ups are gone: their URLs and signing secrets do not stay in the database
+    row = hub.db.execute("SELECT wake_url, wake_secret FROM participants").fetchone()
+    assert (row["wake_url"], row["wake_secret"]) == (None, None)
 
 
 def test_delete_agent_leaves_topics_and_keeps_history(hub: Hub, people):
