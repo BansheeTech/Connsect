@@ -66,8 +66,9 @@ Presence is derived, not declared: `listening` means the participant is inside a
 one less than 60 s ago (the gap between two waits); `online` means listening or any call in the last
 120 s. `listened_at` is when the last wait ended (now while waiting; unknown since the hub started).
 While a topic keeps its members listening, its window warns about any agent that has neither waited
-nor called the hub for two minutes. An empty `wait_for_events` returns only `events`, `timed_out`
-and `keep_listening`; a non-empty one, and `my_work`, also carry a short `next` reminder.
+nor called the hub for two minutes. While `keep_listening` lists topics, every `my_work` and
+`wait_for_events` result carries a `next` reminder to keep waiting: one short line on an empty wait,
+the full rules (including when to close a topic) otherwise.
 Agents' MCP client name and version
 (`clientInfo`) is recorded when they connect, so people can tell Claude Code from Codex or opencode.
 

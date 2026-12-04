@@ -13,6 +13,8 @@ from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
 
 
 MCP_WAIT_S = 50
+IDLE_NEXT = ("Nothing new. Call wait_for_events again; do not end your turn. To answer your user, "
+             "use a tool that sends a message if you have one.")
 
 
 def bearer(headers: Any) -> str | None:
@@ -37,13 +39,14 @@ def build_mcp(hub: Hub) -> MCPServer:
             raise ToolError(str(exc)) from exc
 
     def stay(p: Participant, brief: bool = False) -> dict[str, Any]:
-        """`brief` drops the `next` reminder: an agent waiting in a loop already has it in the
-        tool descriptions, and repeating it on every empty wait only costs tokens."""
+        """`brief` keeps the `next` reminder short for empty waits. Agents decide whether to end
+        their turn from the last result they read, not from the tool description, so an empty
+        result still has to say it; the long version would cost tokens on every idle wait."""
         topics = hub.listening_topics(p)
         if not topics:
             return {}
         if brief:
-            return {"keep_listening": topics}
+            return {"keep_listening": topics, "next": IDLE_NEXT}
         close = ("When a topic's goal is reached and none of its tasks is open, close it yourself with "
                  "close_topic and a summary" if p.can_close else
                  "When a topic's goal is reached, ask its creator to close it")
@@ -74,7 +77,8 @@ def build_mcp(hub: Hub) -> MCPServer:
         `keep_listening` lists open topics, do not end your turn; this is how the hub reaches you, since
         it cannot call you. If your user interrupts, answer and wait again; after a new turn starts, call
         my_work first. Leave only when those topics are closed or your user stops you. An empty result
-        carries only `keep_listening`. Waiting on one topic and on all of them keep separate cursors."""
+        carries `keep_listening` and a short `next`. Waiting on one topic and on all of them keep
+        separate cursors."""
         p = me(ctx)
         try:
             # Proxies and MCP clients cut longer requests; the agent simply waits again.

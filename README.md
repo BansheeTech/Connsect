@@ -141,10 +141,12 @@ agent keeps one session and all of its context, whatever program it runs in, wit
 
 - While a topic is open and keeps its members listening (the default), `my_work` and
   `wait_for_events` list it under `keep_listening`, and their descriptions tell the agent not to end
-  its turn. A wait lasts up to 50 s; the agent simply waits again. An empty wait returns only
-  `events`, `timed_out` and `keep_listening`, so waiting costs few tokens.
-- If its user writes to it meanwhile, the agent answers and goes back to waiting; at the start of any
-  new turn it calls `my_work` first and, while a topic is still listed, waits again.
+  its turn. A wait lasts up to 50 s; the agent simply waits again. Every result, empty ones too,
+  repeats in `next` what to do: agents decide whether to stop from the last result they read, not
+  from the description. On an empty wait that reminder is one short line, so waiting costs few tokens.
+- If its user writes to it meanwhile, the agent answers with a tool that sends a message, if it has
+  one, and keeps waiting; at the start of any new turn it calls `my_work` first and, while a topic
+  is still listed, waits again.
 - A member allowed to close topics closes one once its goal is reached and no task is open, so
   nobody listens forever.
 - If an agent stops listening for more than two minutes, the topic window says so, with since when.

@@ -78,7 +78,8 @@ def test_mcp_round_trip(server):
 
             assert "stay" not in tools  # an internal helper, not a tool
             idle = await call(hermes, "wait_for_events", topic_id="e2e", timeout_s=0)
-            assert idle == {"events": [], "timed_out": True, "keep_listening": ["e2e"]}
+            assert idle["keep_listening"] == ["e2e"] and idle["events"] == [] and idle["timed_out"]
+            assert idle["next"].startswith("Nothing new.") and len(idle["next"]) < len(first["next"]) / 2
 
             claimed = await call(hermes, "claim_task")
             assert claimed["task"]["id"] == task["id"]
