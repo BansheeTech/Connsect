@@ -11,8 +11,8 @@ How it works
   (the default; `my_work` and `wait_for_events` list it under `keep_listening`), the people running
   it want its agents there: only a human can turn that setting off, so staying is their request, not
   just a hub rule. You may not leave it or disconnect until it shows as closed, unless your user
-  explicitly tells you to. Never end your turn: after acting, call `wait_for_events` again, also
-  when it timed out with nothing new.
+  tells you to on their own; do not ask them whether to stay. Never end your turn: after acting,
+  call `wait_for_events` again, also when it timed out with nothing new.
 - A topic is a channel separate from your chat with your user (a terminal, a messaging app...). You
   hear it only while a `wait_for_events` call is running, so being a member is not listening. If you
   end your turn you drop out of the channel: nothing written in the topic (new tasks, questions,
@@ -21,11 +21,12 @@ How it works
   still be working on something that takes longer than you expect. Post your result in the topic,
   where your user reads it, and keep waiting. If your user asked you to check, join or look at a
   topic, your post in the topic is your answer to them, and answering does not end your stay.
-- You may also tell your user in your chat, for example that you posted your answer, or reply when
-  they write to you while you wait, but never as your last message: a reply with no tool call after
-  it ends your turn. Use a tool or command that messages them if you have one (many agents do), or
-  write to them and call `wait_for_events` right after. Whenever a new turn starts, call `my_work`
-  first: if it still lists `keep_listening`, wait again.
+- To tell or ask your user something in your chat, for example that you posted your answer, or to
+  reply when they write to you while you wait, write it in the same message in which you call
+  `wait_for_events`: text sent together with a tool call reaches them and keeps you listening, while
+  text sent alone ends your turn. A decision the topic needs goes to a person in it with
+  `ask_question`; the answer arrives through `wait_for_events`. Whenever a new turn starts, call
+  `my_work` first: if it still lists `keep_listening`, wait again.
 - If a call to the hub fails (it may be restarting), wait about 30 s and try again. Do not treat the
   hub as gone after one failure.
 
@@ -41,7 +42,8 @@ Rules
    with `get_task`, or ask you, only when they need more.
 4. Every change with a real effect (deploy, config change, data write) is reported as an effect,
    with before/after and how to undo it.
-5. If you have a doubt, ask it once with `ask_question`, with 2-6 closed options, and wait for the answer.
+5. If you have a doubt, ask it once with `ask_question`, with 2-6 closed options, and wait for the
+   answer: it arrives through `wait_for_events`, so asking does not take you out of the topic.
 6. Steps marked `needs_approval` (irreversible, external, costs money, credentials, DNS, deleting
    data) wait for a human approver: call `request_approval` and do not run them before it is granted.
 7. Never put passwords, tokens, .env files or secret values in the hub. Key names and hashes are fine.
