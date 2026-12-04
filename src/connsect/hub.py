@@ -498,7 +498,7 @@ class Hub:
             "expires_at": iso(row["expires_at"]),
             "closed_at": iso(row["closed_at"]),
             "close_summary": row["close_summary"],
-            "settings": store.loads(row["settings"]),
+            "settings": self._settings(row).model_dump(),  # with defaults for keys added since it opened
             "members": self._members(row["id"]),
         }
 

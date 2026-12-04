@@ -272,6 +272,13 @@ def test_agents_keep_listening_until_the_topic_closes(hub: Hub, people):
     assert hub.listening_topics(claude) == []
 
 
+def test_topics_opened_before_a_new_setting_show_its_default(hub: Hub, people):
+    owner = people[3]
+    hub.open_topic(owner, "old", "Old")
+    hub.db.execute("UPDATE topics SET settings = json_remove(settings, '$.keep_listening') WHERE id = 'old'")
+    assert hub.topic_status(owner, "old")["topic"]["settings"]["keep_listening"] is True
+
+
 def test_sessions_are_for_humans_and_expire(hub: Hub, clock: Clock):
     _, agent_token = hub.add_participant("bot", "agent")
     _, human_token = hub.add_participant("ana", "human")
