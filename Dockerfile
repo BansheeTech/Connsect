@@ -7,7 +7,7 @@ COPY frontend/ ./
 RUN npm run build
 
 FROM python:3.12-slim
-ARG VERSION=0.1.17
+ARG VERSION=0.1.18
 LABEL org.opencontainers.image.title="Connsect" \
       org.opencontainers.image.description="Coordination hub for AI agents and humans over MCP" \
       org.opencontainers.image.version="${VERSION}" \

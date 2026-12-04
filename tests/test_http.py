@@ -69,6 +69,8 @@ def test_mcp_round_trip(server):
             assert first["keep_listening"] == ["e2e"]
             assert "may not leave or disconnect until the topic shows as closed" in first["next"]
             assert "only a human can turn off" in first["next"]  # staying is people's request, not the hub's
+            assert "being a member is not listening" in first["next"]
+            assert "never as your last message" in first["next"]  # chat replies are fine, ending on one is not
 
             waiting = asyncio.create_task(call(hermes, "wait_for_events", topic_id="e2e", timeout_s=20))
             await asyncio.sleep(0.3)
@@ -97,6 +99,8 @@ def test_mcp_round_trip(server):
             posted = await call(hermes, "post_note", topic_id="e2e", text="done on my side")
             assert posted["next"].startswith("Posted.") and "wait_for_events" in posted["next"]
             assert "this post is your answer" in posted["next"]  # a user's "check the topic" is answered here
+            assert "being a member is not listening" in posted["next"]
+            assert "ending your turn drops you out" in idle["next"]
 
             reviewed = await call(claude, "review_task", task_id=task["id"], accept=True)
             assert reviewed["status"] == "done"

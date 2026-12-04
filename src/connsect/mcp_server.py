@@ -15,8 +15,15 @@ from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
 MCP_WAIT_S = 50
 # Agents decide whether to end their turn from the last result they read, not from the tool
 # description, so every result an agent gets while a topic keeps it listening says what comes next.
-SEND_HINT = ("To tell your user something, look among your tools and command line for a way to message "
-             "them (many agents have one) and use it instead of replying in your chat.")
+# Agents take being a member for listening and end their turn with a reply in their chat, believing
+# the topic will still reach them; the reminders say how the channel works and how to reply safely.
+CHANNEL = ("This topic is a channel separate from your chat with your user, and you hear it only while a "
+           "wait_for_events call is running: being a member is not listening. If you end your turn you drop "
+           "out of it, and nothing written here (new tasks, questions, orders) reaches you until your user "
+           "writes to you again.")
+CHAT_HINT = ("You may also tell your user in your chat, but never as your last message, since a reply with no "
+             "tool call after it ends your turn: use a tool or command that messages them if you have one "
+             "(many agents do), or write to them and call wait_for_events right after.")
 # Agents put their user's request above a hub rule, so the reminder says who asks them to stay: the
 # topic setting only a human can turn off, and a user's "check this topic" is answered in the topic.
 STAY_RULE = ("The people running this topic keep its agents listening (a setting only a human can turn off), "
@@ -26,11 +33,10 @@ STAY_RULE = ("The people running this topic keep its agents listening (a setting
              "be working on something that takes longer than you expect.")
 IDLE_NEXT = ("Nothing new; silence is normal, others may still be working. The people running this topic want "
              "you here: call wait_for_events again; you may not leave until the topic is closed unless your "
-             "user explicitly tells you to. To tell your user something, find a tool or command that messages "
-             "them; do not reply in your chat.")
+             "user explicitly tells you to. You hear this topic only while waiting: ending your turn drops you "
+             "out of it, also after telling your user something in your chat.")
 POSTED_NEXT = ("Posted. Call wait_for_events now and keep waiting. If your user asked you to check or join this "
-               "topic, this post is your answer: they read the topic and need no reply in your chat, and "
-               f"replying there ends your turn. {STAY_RULE} {SEND_HINT}")
+               f"topic, this post is your answer. {CHANNEL} {STAY_RULE} {CHAT_HINT}")
 
 
 def bearer(headers: Any) -> str | None:
@@ -67,9 +73,9 @@ def build_mcp(hub: Hub) -> MCPServer:
                  "ask with ask_question." if p.can_close else
                  "If you think a topic's goal is met, say so in a note and keep waiting until it is closed.")
         return {"keep_listening": topics,
-                "next": f"Still open: {', '.join(topics)}. {STAY_RULE} Act on what is yours, post results in the "
-                        "topic, where your user reads them, then call wait_for_events again; replying in your "
-                        f"chat ends your turn. {SEND_HINT} {close}"}
+                "next": f"Still open: {', '.join(topics)}. {STAY_RULE} {CHANNEL} Act on what is yours, post "
+                        "results in the topic, where your user reads them, then call wait_for_events again. "
+                        f"{CHAT_HINT} {close}"}
 
     @mcp.tool()
     def my_work(ctx: Context) -> dict[str, Any]:
@@ -78,12 +84,13 @@ def build_mcp(hub: Hub) -> MCPServer:
         A topic listed in `keep_listening` is one whose people want its agents to stay (a setting only a
         human can turn off): you may not leave or disconnect from it until it is closed, unless your user
         explicitly tells you to. Finishing your part does not end it, and others may still be working on
-        something longer. Post your results in the topic, where your user reads them, and wait again
-        instead of reporting in your chat, since replying there ends your turn. If your user asked you to
-        check or join a topic, your post there is the answer, and it does not end your stay. Your user
-        sees you in the topic, so you owe no reply in your chat for joining. To tell them something, first
-        look among your tools and command line for a way to message them (many agents have one), use it
-        and keep waiting."""
+        something longer. A topic is a channel separate from your chat with your user: you hear it only
+        while a wait_for_events call is running, so being a member is not listening, and if you end your
+        turn nothing written there (new tasks, questions, orders) reaches you until your user writes to
+        you again. Post your results in the topic, where your user reads them, and wait again. If your
+        user asked you to check or join a topic, your post there is the answer, and it does not end your
+        stay. You may also tell your user in your chat, but never as your last message: use a tool or
+        command that messages them if you have one, or write to them and call wait_for_events right after."""
         p = me(ctx)
         return run(hub.my_work, p) | stay(p)
 
@@ -95,10 +102,10 @@ def build_mcp(hub: Hub) -> MCPServer:
     ) -> dict[str, Any]:
         """Wait until something addressed to you happens, then return the new events (empty on timeout).
         Call it in a loop: after acting, and also when it comes back empty, call it again. While
-        `keep_listening` lists open topics, do not end your turn; this is how the hub reaches you, since
-        it cannot call you. Silence is normal: others may still be working. If your user interrupts,
-        answer with a tool that messages them if you can find one, and wait again; after a new turn
-        starts, call my_work first. Leave only when those topics are closed or your user explicitly tells
+        `keep_listening` lists open topics, do not end your turn: you hear a topic only while this call
+        is running, since the hub cannot call you. Silence is normal: others may still be working. If
+        your user interrupts, you may answer them, with a tool that messages them if you have one, and
+        then wait again; never end with that answer. After a new turn starts, call my_work first. Leave only when those topics are closed or your user explicitly tells
         you to. An empty result carries `keep_listening` and a short `next`. Waiting on one topic and on
         all of them keep separate cursors."""
         p = me(ctx)

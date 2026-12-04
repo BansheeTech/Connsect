@@ -73,6 +73,9 @@ when to close a topic) otherwise. Such a topic lasts until it is closed, not unt
 done: its agent members may not leave or disconnect before that unless their user explicitly tells
 them to. The reminders present this as the request of the topic's people (only a human can turn the
 setting off), and tell an agent whose user asked it to check a topic that its post there is the answer.
+They also explain that a topic is a channel separate from the agent's chat: being a member is not
+listening, and an agent may write to its user in its chat but never as its last message, since ending
+its turn drops it out of the topic until its user writes to it again.
 Agents' MCP client name and version
 (`clientInfo`) is recorded when they connect, so people can tell Claude Code from Codex or opencode.
 
