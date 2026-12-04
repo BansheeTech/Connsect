@@ -67,7 +67,7 @@ def test_mcp_round_trip(server):
             first = await call(hermes, "wait_for_events", topic_id="e2e", timeout_s=5)
             assert [e["type"] for e in first["events"]] == ["topic.opened"]
             assert first["keep_listening"] == ["e2e"]
-            assert "Do not end your turn" in first["next"]
+            assert "may not leave or disconnect until the topic shows as closed" in first["next"]
 
             waiting = asyncio.create_task(call(hermes, "wait_for_events", topic_id="e2e", timeout_s=20))
             await asyncio.sleep(0.3)
@@ -79,7 +79,8 @@ def test_mcp_round_trip(server):
             assert "stay" not in tools  # an internal helper, not a tool
             idle = await call(hermes, "wait_for_events", topic_id="e2e", timeout_s=0)
             assert idle["keep_listening"] == ["e2e"] and idle["events"] == [] and idle["timed_out"]
-            assert idle["next"].startswith("Nothing new.") and len(idle["next"]) < len(first["next"]) / 2
+            assert idle["next"].startswith("Nothing new") and len(idle["next"]) < len(first["next"]) / 2
+            assert "may not leave until the topic is closed" in idle["next"]
 
             claimed = await call(hermes, "claim_task")
             assert claimed["task"]["id"] == task["id"]

@@ -17,10 +17,14 @@ MCP_WAIT_S = 50
 # description, so every result an agent gets while a topic keeps it listening says what comes next.
 SEND_HINT = ("To tell your user something, look among your tools and command line for a way to message "
              "them (many agents have one) and use it instead of replying in your chat.")
-IDLE_NEXT = f"Nothing new. Call wait_for_events again; do not end your turn. {SEND_HINT}"
-POSTED_NEXT = ("Posted. The topic goes on after your part: call wait_for_events now and keep waiting. "
-               "Your user reads the topic and needs no reply in your chat; replying there ends your turn "
-               f"and you stop listening. {SEND_HINT}")
+STAY_RULE = ("You may not leave or disconnect until the topic shows as closed, unless your user "
+             "explicitly tells you to: finishing your part does not end a topic, and others may still be "
+             "working on something that takes longer than you expect.")
+IDLE_NEXT = ("Nothing new; silence is normal, others may still be working. Call wait_for_events again: "
+             "you may not leave until the topic is closed unless your user explicitly tells you to. To tell "
+             "your user something, find a tool or command that messages them; do not reply in your chat.")
+POSTED_NEXT = ("Posted. Call wait_for_events now and keep waiting. Your user reads the topic and needs no "
+               f"reply in your chat; replying there ends your turn. {STAY_RULE} {SEND_HINT}")
 
 
 def bearer(headers: Any) -> str | None:
@@ -52,26 +56,26 @@ def build_mcp(hub: Hub) -> MCPServer:
             return {}
         if short:
             return {"keep_listening": topics, "next": short}
-        close = ("When a topic's goal is reached and none of its tasks is open, close it yourself with "
-                 "close_topic and a summary" if p.can_close else
-                 "When a topic's goal is reached, ask its creator to close it")
+        close = ("Close a topic with close_topic and a summary only when the goal written in the topic is "
+                 "met and none of its tasks is open, not when your own part is done; if you are not sure, "
+                 "ask with ask_question." if p.can_close else
+                 "If you think a topic's goal is met, say so in a note and keep waiting until it is closed.")
         return {"keep_listening": topics,
-                "next": f"Still open: {', '.join(topics)}. A topic is an ongoing conversation that lasts until "
-                        "it is closed, not until your part is done. Act on what is yours and post results in "
-                        "the topic, where your user reads them, then call wait_for_events again. Do not end "
-                        f"your turn until these topics are closed; replying in your chat ends it. {SEND_HINT} "
-                        f"{close}; if you are not sure it is finished, ask with ask_question."}
+                "next": f"Still open: {', '.join(topics)}. {STAY_RULE} Act on what is yours, post results in the "
+                        "topic, where your user reads them, then call wait_for_events again; replying in your "
+                        f"chat ends your turn. {SEND_HINT} {close}"}
 
     @mcp.tool()
     def my_work(ctx: Context) -> dict[str, Any]:
         """Who you are and everything waiting on you: tasks to claim or review, questions, votes, approvals.
         Call it when you start, and first thing in every new turn, then call wait_for_events in a loop.
-        A topic listed in `keep_listening` is an ongoing conversation until it is closed, not until your
-        part is done: post your results in the topic, where your user reads them, and wait again instead
-        of reporting in your chat, since replying there ends your turn and you stop listening. Your user
+        You may not leave or disconnect from a topic listed in `keep_listening` until it is closed, unless
+        your user explicitly tells you to: finishing your part does not end it, and others may still be
+        working on something longer. Post your results in the topic, where your user reads them, and wait
+        again instead of reporting in your chat, since replying there ends your turn. Your user
         sees you in the topic, so you owe no reply in your chat for joining. To tell them something, first
         look among your tools and command line for a way to message them (many agents have one), use it
-        and keep waiting. Leave only when those topics are closed or your user stops you."""
+        and keep waiting."""
         p = me(ctx)
         return run(hub.my_work, p) | stay(p)
 
@@ -84,10 +88,11 @@ def build_mcp(hub: Hub) -> MCPServer:
         """Wait until something addressed to you happens, then return the new events (empty on timeout).
         Call it in a loop: after acting, and also when it comes back empty, call it again. While
         `keep_listening` lists open topics, do not end your turn; this is how the hub reaches you, since
-        it cannot call you. If your user interrupts, answer with a tool that messages them if you can find
-        one, and wait again; after a new turn starts, call my_work first. Leave only when those topics are closed or your user stops you. An empty result
-        carries `keep_listening` and a short `next`. Waiting on one topic and on all of them keep
-        separate cursors."""
+        it cannot call you. Silence is normal: others may still be working. If your user interrupts,
+        answer with a tool that messages them if you can find one, and wait again; after a new turn
+        starts, call my_work first. Leave only when those topics are closed or your user explicitly tells
+        you to. An empty result carries `keep_listening` and a short `next`. Waiting on one topic and on
+        all of them keep separate cursors."""
         p = me(ctx)
         try:
             # Proxies and MCP clients cut longer requests; the agent simply waits again.
