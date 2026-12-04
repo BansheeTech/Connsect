@@ -287,6 +287,28 @@ def test_wait_wakes_up_on_new_event(hub: Hub, people):
     assert asyncio.run(hub.wait(hermes, "tp", timeout_s=0)) == []
 
 
+def test_wait_wakes_up_on_an_event_from_another_thread(people, tmp_path):
+    """MCP tools run in worker threads: their events must end a wait at once, not at the next sweep."""
+    import threading
+    import time
+
+    hub = Hub(str(tmp_path / "hub.db"))  # a file, so the worker thread shares it
+    claude, _ = hub.add_participant("claude", "agent")
+    hermes, _ = hub.add_participant("hermes", "agent")
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    hub.fetch_events(hermes)
+
+    async def wait_and_post():
+        threading.Timer(0.2, lambda: hub.post_note(claude, "tp", "from a thread")).start()
+        started = time.monotonic()
+        events = await hub.wait(hermes, timeout_s=4)
+        return events, time.monotonic() - started
+
+    events, took = asyncio.run(wait_and_post())
+    assert types(events) == ["note"]
+    assert took < 1.5, f"the wait ended after {took:.1f} s, at a sweep instead of at the event"
+
+
 def test_wake_hook_fires_for_absent_participants(hub: Hub, people):
     hub.add_participant("pi-agent", "agent", wake_url="http://example.invalid/wake")
     claude = people[0]
@@ -294,6 +316,36 @@ def test_wake_hook_fires_for_absent_participants(hub: Hub, people):
     hub.wake_hook = lambda p, e: woken.append((p.id, e["type"]))
     hub.open_topic(claude, "tp", "T", members=["pi-agent"])
     assert woken == [("pi-agent", "topic.opened")]
+    woken.clear()
+    hub._last_wake.clear()
+    hub.close_topic(claude, "tp", "done")
+    assert woken == [("pi-agent", "topic.closed")]
+
+
+def test_approver_sets_an_agents_wake_up(hub: Hub, people):
+    claude, _, _, owner = people
+    with pytest.raises(Forbidden):
+        hub.set_wake(claude, "claude", "https://example.com/hook")  # an agent cannot point the hub anywhere
+    with pytest.raises(Forbidden):
+        hub.set_wake(owner, "owner", "https://example.com/hook")  # people are not woken up
+    for bad in ("ftp://example.com/hook", "https://exa mple.com/", "https://x.com/\r\nX-Evil: 1",
+                "https://", "http://[::1/", "file:///etc/passwd"):
+        with pytest.raises(HubError, match="https://"):
+            hub.set_wake(owner, "hermes", bad)
+    agent, secret = hub.set_wake(owner, "hermes", "https://example.com/hook")
+    assert secret.startswith("whsec_") and agent.wake_secret == secret
+    assert agent.public()["wakes"] is True and "wake_secret" not in agent.public()
+    # changing the URL keeps the secret, so the receiver does not need a new one
+    agent, again = hub.set_wake(owner, "hermes", "https://example.com/other")
+    assert again is None and agent.wake_secret == secret
+    assert hub.reset_wake_secret(owner, "hermes") != secret
+    seen = {p["id"]: p for p in hub.directory(owner)}
+    assert seen["hermes"]["wake_url"] == "https://example.com/other"
+    assert "wake_url" not in {p["id"]: p for p in hub.directory(claude)}["hermes"]
+    agent, _ = hub.set_wake(owner, "hermes", None)
+    assert agent.wake_url is None and agent.wake_secret is None
+    with pytest.raises(HubError, match="URL first"):
+        hub.reset_wake_secret(owner, "hermes")
 
 
 def test_agents_keep_listening_until_the_topic_closes(hub: Hub, people):

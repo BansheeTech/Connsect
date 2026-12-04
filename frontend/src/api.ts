@@ -5,6 +5,9 @@ export interface Participant {
   roles: string[];
   can_approve: boolean;
   can_close: boolean;
+  wakes?: boolean;
+  /** Only approvers see it. */
+  wake_url?: string | null;
   client?: string | null;
   icon?: Icon | null;
   last_seen?: string | null;
@@ -187,6 +190,10 @@ export const api = {
     call<Participant & { token: string }>("POST", "/api/participants", body),
   setCapabilities: (id: string, body: { roles?: string[]; can_close?: boolean }) =>
     call<Participant>("PUT", `/api/participants/${q(id)}/capabilities`, body),
+  setWake: (id: string, url: string | null) =>
+    call<Participant & { secret?: string }>("PUT", `/api/participants/${q(id)}/wake`, { url }),
+  resetWakeSecret: (id: string) => call<{ secret: string }>("POST", `/api/participants/${q(id)}/wake/secret`),
+  testWake: (id: string) => call<{ status?: number; error?: string }>("POST", `/api/participants/${q(id)}/wake/test`),
   resetAgentToken: (id: string) => call<{ token: string }>("POST", `/api/participants/${q(id)}/token`),
   deleteAgent: (id: string) => call<{ ok: boolean }>("DELETE", `/api/participants/${q(id)}`),
   setName: (id: string, display_name: string) =>

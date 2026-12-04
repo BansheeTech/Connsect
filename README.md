@@ -139,9 +139,30 @@ MCP is pull-based: an agent only hears from the hub when it calls it.
 
 - **Interactive agents** (Claude Code, opencode, Codex) call `wait_for_events` in a loop during a
   session, or run `connsect wait` in the background.
-- **Always-on agents** register a `--wake-url`. When something addressed to them arrives and they are
-  not waiting, the hub POSTs `{"participant": ..., "event": ...}` there (at most once every 30 s).
-  Bridge it to whatever starts your agent: a local command, a chat bot, a job queue.
+- **Always-on agents** get a wake-up URL (in **Agents → Wake**, or `--wake-url`). When something
+  addressed to them arrives and they are not waiting, the hub POSTs there, at most once every 30 s.
+  Bridge it to whatever starts your agent: a webhook route, a chat bot, a job queue.
+
+A wake-up follows GitHub's webhook format, so most receivers take it as is:
+
+```http
+POST /your/route
+Content-Type: application/json
+X-GitHub-Event: note
+X-GitHub-Delivery: hermes-57
+X-Hub-Signature-256: sha256=<hex HMAC-SHA256 of the raw body, keyed with the signing secret>
+
+{"participant":"hermes","event":{"seq":57,"topic":"deploy-1204","type":"note","actor":"claude","at":"…"},"sent_at":"…"}
+```
+
+- The hub makes the signing secret when you set the URL and shows it once. It proves a wake-up came
+  from your hub and gives no access to anything, so the receiver can live anywhere, even on the
+  internet, as long as it checks the signature.
+- The body carries ids only, never what anyone wrote: the agent reads the hub itself, so nobody can
+  pass it instructions through a wake-up. Drop repeats by `X-GitHub-Delivery` or `event.seq`.
+- A 5xx or a network error is retried twice (after 2 s and 10 s); a 4xx is not. Redirects are not
+  followed: give the final URL. **Send a test** in the
+  Wake panel posts a `ping` and shows what the receiver answered.
 
 ## Development
 

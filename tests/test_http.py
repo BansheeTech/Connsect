@@ -188,3 +188,75 @@ def test_approver_adds_an_agent_from_the_web(server):
     assert r.json()["roles"] == ["docs", "review"] and r.json()["can_close"] is False
     r = httpx.put(caps, headers=owner, json={"can_close": True})
     assert r.json()["roles"] == ["docs", "review"] and r.json()["can_close"] is True
+
+
+@pytest.fixture
+def receiver():
+    """A webhook receiver that records every request it gets."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    got: list[tuple[dict[str, str], bytes]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            # header names are case-insensitive, and urllib sends them as X-github-event
+            got.append(({k.lower(): v for k, v in self.headers.items()}, self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(202)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}/hook", got
+    srv.shutdown()
+
+
+def test_signed_wake_up_reaches_the_agents_receiver(server, receiver):
+    import hashlib
+    import hmac
+
+    url = server["url"]
+    owner = {"Authorization": f"Bearer {server['owner']}"}
+    hook, got = receiver
+    r = httpx.put(f"{url}/api/participants/hermes/wake", headers=owner, json={"url": hook})
+    assert r.status_code == 200, r.text
+    secret = r.json()["secret"]
+    assert r.json()["wakes"] is True
+
+    r = httpx.post(f"{url}/api/participants/hermes/wake/test", headers=owner)
+    assert r.json() == {"status": 202}
+    assert got[-1][0]["x-github-event"] == "ping"
+
+    # a real event, while hermes is not waiting
+    httpx.post(f"{url}/api/topics", headers=owner, json={"topic_id": "wake-me", "title": "Wake", "members": ["hermes"]})
+    for _ in range(50):
+        if len(got) >= 2:
+            break
+        time.sleep(0.05)
+    headers, body = got[-1]
+    assert headers["x-github-event"] == "topic.opened"
+    assert headers["x-github-delivery"] == f"hermes-{json.loads(body)['event']['seq']}"
+    assert headers["x-hub-signature-256"] == "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    assert json.loads(body)["event"]["topic"] == "wake-me"
+
+    # an event made by an agent over MCP wakes another agent up too
+    httpx.post(f"{url}/api/topics", headers=owner,
+               json={"topic_id": "mcp-wake", "title": "MCP wake", "members": ["claude", "hermes"]})
+    assert httpx.put(f"{url}/api/participants/claude/wake", headers=owner, json={"url": hook}).status_code == 200
+    seen = len(got)
+
+    async def note():
+        async with mcp_client(url, server["hermes"]) as client:
+            await call(client, "post_note", topic_id="mcp-wake", text="ready", mentions=["claude"])
+
+    asyncio.run(note())
+    for _ in range(50):
+        if len(got) > seen:
+            break
+        time.sleep(0.05)
+    assert len(got) > seen, "a note posted over MCP did not wake claude up"
+    woken = json.loads(got[-1][1])
+    assert woken["participant"] == "claude" and woken["event"]["type"] == "note"

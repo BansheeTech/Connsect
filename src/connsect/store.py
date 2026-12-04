@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS participants (
     can_close     INTEGER NOT NULL DEFAULT 1,
     token_hash    TEXT NOT NULL UNIQUE,
     wake_url      TEXT,
+    wake_secret   TEXT,
     client        TEXT,
     icon          TEXT,
     created_at    REAL NOT NULL,
@@ -145,7 +146,9 @@ def connect(path: str) -> sqlite3.Connection:
 
 # CREATE TABLE IF NOT EXISTS does not touch existing tables: newer columns are added here.
 ADDED_COLUMNS: dict[str, dict[str, str]] = {
-    "participants": {"client": "TEXT", "icon": "TEXT", "can_close": "INTEGER NOT NULL DEFAULT 1"},
+    "participants": {
+        "client": "TEXT", "icon": "TEXT", "can_close": "INTEGER NOT NULL DEFAULT 1", "wake_secret": "TEXT",
+    },
     "tasks": {"requires_human_review": "INTEGER NOT NULL DEFAULT 0", "summary": "TEXT"},
 }
 

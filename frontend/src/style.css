@@ -924,7 +924,18 @@ textarea.input {
   flex-direction: column;
   gap: 14px;
 }
-.agent-panel.capabilities {
+.wake-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.wake-secret {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agent-panel.capabilities,
+.agent-panel.wake-editor {
   padding: 14px;
   border: 1px solid var(--rule);
   border-radius: 12px;

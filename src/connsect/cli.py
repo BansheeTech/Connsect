@@ -34,11 +34,15 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_participant_add(args: argparse.Namespace) -> int:
-    participant, token = _hub(args.db).add_participant(
+    hub = _hub(args.db)
+    participant, token = hub.add_participant(
         args.id, args.kind, args.name, args.role or [], args.can_approve, args.wake_url
     )
     print(json.dumps(participant.public(), indent=2))
     print(f"\nToken (shown only now, store it in a secret manager):\n{token}", file=sys.stderr)
+    if args.wake_url:
+        secret = hub.rotate_wake_secret(participant.id)
+        print(f"\nWake-up signing secret (shown only now; set it on the receiver):\n{secret}", file=sys.stderr)
     return 0
 
 

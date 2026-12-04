@@ -7,6 +7,7 @@ import { CLIENTS, KICKOFF, clientFromReport, copy, mcpUrl, type ClientId } from 
 import Avatar from "../components/Avatar.vue";
 import IconEditor from "../components/IconEditor.vue";
 import CapabilityPicker from "../components/CapabilityPicker.vue";
+import WakeEditor from "../components/WakeEditor.vue";
 
 defineProps<{ _windowId?: string }>();
 
@@ -30,7 +31,7 @@ interface Connection {
   client: ClientId;
 }
 const connection = ref<Connection | null>(null);
-type Panel = "abilities" | "icon" | "token" | "remove";
+type Panel = "abilities" | "wake" | "icon" | "token" | "remove";
 const panel = ref<{ id: string; kind: Panel } | null>(null);
 const isOpen = (id: string, kind: Panel) => panel.value?.id === id && panel.value.kind === kind;
 const draft = ref<{ roles: string[]; canClose: boolean }>({ roles: [], canClose: true });
@@ -92,7 +93,7 @@ async function saveAbilities(p: Participant) {
 
 function abilities(p: Participant): string {
   const roles = p.roles.length ? p.roles.join(", ") : "no roles";
-  return p.can_close ? roles : `${roles}, can't close topics`;
+  return [roles, !p.can_close && "can't close topics", p.wakes && "woken up by webhook"].filter(Boolean).join(", ");
 }
 
 async function resetToken(p: Participant) {
@@ -223,6 +224,9 @@ onUnmounted(() => window.clearInterval(timer));
             <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'abilities')" title="Roles and permissions" @click="toggle(p.id, 'abilities')">
               Roles
             </button>
+            <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'wake')" title="Wake it up by webhook when it is not listening" @click="toggle(p.id, 'wake')">
+              Wake
+            </button>
             <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'icon')" @click="toggle(p.id, 'icon')">Icon</button>
             <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'token')" title="Issue a new token and show the connection command again" @click="toggle(p.id, 'token')">
               New token
@@ -238,6 +242,7 @@ onUnmounted(() => window.clearInterval(timer));
             <button class="btn small primary" @click="saveAbilities(p)">Save</button>
           </div>
         </div>
+        <WakeEditor v-else-if="isOpen(p.id, 'wake')" :agent="p" @done="panel = null" />
         <IconEditor v-else-if="isOpen(p.id, 'icon')" :participant-id="p.id" class="agent-panel" @done="panel = null" />
         <div v-else-if="isOpen(p.id, 'token')" class="agent-panel confirm">
           <p class="small">{{ p.display_name }} stops working with its current token until you connect it again with the new one.</p>
