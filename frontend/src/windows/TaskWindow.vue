@@ -68,13 +68,14 @@ const topicTitle = computed(() => state.topics.find((t) => t.id === task.value?.
         <span v-else class="muted small">For {{ task.assignee ? nameOf(task.assignee) : task.role ? `anyone with the ${task.role} role` : "anyone" }}, not claimed yet</span>
       </div>
       <p v-if="task.instructions" class="instructions">{{ task.instructions }}</p>
-      <p v-if="task.review_note" class="card small" :class="task.status === 'done' ? 'success' : 'warn'"><b>Review:</b> {{ task.review_note }}</p>
+      <p v-if="task.summary" class="card small task-summary"><b>Summary:</b> {{ task.summary }}</p>
+      <p v-if="task.review_note" class="card small" :class="{ done: 'success', cancelled: '' }[task.status as string] ?? 'warn'"><b>{{ task.status === "cancelled" ? "Cancelled:" : "Review:" }}</b> {{ task.review_note }}</p>
     </header>
 
     <section v-if="canReview" class="block card warn">
       <p class="card-title">This task waits for {{ task.requires_human_review ? "a human's acceptance" : "your review" }}</p>
       <p class="muted small">
-        <template v-if="!isCreator">{{ nameOf(task.created_by) }} asked for it. </template>Check the evidence below, and verify it yourself where you can.
+        <template v-if="!isCreator">{{ nameOf(task.created_by) }} asked for it. </template>Read the summary, check the evidence below where you need more, and verify it yourself where you can.
       </p>
       <input v-model="reviewNote" class="input" placeholder="Note (required to send it back)" />
       <div class="row">

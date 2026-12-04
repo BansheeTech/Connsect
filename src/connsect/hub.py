@@ -36,6 +36,9 @@ SWEEP_EVERY_S = 5.0
 WAKE_COOLDOWN_S = 30.0
 SESSION_TTL_S = 30 * 86400
 ONLINE_WINDOW_S = 120.0
+LISTEN_GRACE_S = 60.0  # between two waits an agent still counts as listening
+SUMMARY_MAX = 600
+EVIDENCE_PREVIEW = 160
 ICON_COLORS = 10  # must match HUES in frontend/src/identity.ts
 WAKE_TYPES = {
     "topic.opened",
@@ -70,6 +73,10 @@ def iso(ts: float | None) -> str | None:
     if ts is None:
         return None
     return datetime.fromtimestamp(ts, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _clip(text: str, limit: int = EVIDENCE_PREVIEW) -> str:
+    return text if len(text) <= limit else text[:limit].rstrip() + " …"
 
 
 def hash_token(token: str) -> str:
@@ -142,6 +149,7 @@ class Hub:
         self._waiters: set[asyncio.Event] = set()
         self._waiting: Counter[str] = Counter()
         self._last_wake: dict[str, float] = {}
+        self._waited: dict[str, float] = {}
 
     @contextmanager
     def _tx(self) -> Iterator[None]:
@@ -330,7 +338,8 @@ class Hub:
 
     def _presence(self, participant_id: str, last_seen_at: float | None) -> dict[str, Any]:
         """`listening`: waiting for events right now. `online`: listening, or called the hub recently."""
-        listening = self._waiting[participant_id] > 0
+        listening = (self._waiting[participant_id] > 0
+                     or self.clock() - self._waited.get(participant_id, float("-inf")) < LISTEN_GRACE_S)
         online = listening or (last_seen_at is not None and self.clock() - last_seen_at < ONLINE_WINDOW_S)
         return {"last_seen": iso(last_seen_at), "online": online, "listening": listening}
 
@@ -684,7 +693,17 @@ class Hub:
         return row
 
     @staticmethod
-    def _task_view(row: Any) -> dict[str, Any]:
+    def _steps(row: Any) -> list[dict[str, Any]]:
+        """Steps never done in a cancelled task read as cancelled, not as work still pending."""
+        steps = store.loads(row["steps"])
+        if row["status"] == TaskStatus.CANCELLED:
+            for s in steps:
+                if s["status"] in (StepStatus.PENDING, StepStatus.IN_PROGRESS, StepStatus.BLOCKED):
+                    s["status"] = "cancelled"
+        return steps
+
+    @classmethod
+    def _task_view(cls, row: Any) -> dict[str, Any]:
         return {
             "id": row["id"],
             "topic": row["topic_id"],
@@ -696,9 +715,10 @@ class Hub:
             "role": row["role"],
             "claimed_by": row["claimed_by"],
             "lease_until": iso(row["lease_until"]),
+            "summary": row["summary"],
             "review_note": row["review_note"],
             "requires_human_review": bool(row["requires_human_review"]),
-            "steps": store.loads(row["steps"]),
+            "steps": cls._steps(row),
             "created_at": iso(row["created_at"]),
             "updated_at": iso(row["updated_at"]),
         }
@@ -798,11 +818,19 @@ class Hub:
         return {"task": self._task_view(self._task_row(p, claimed_id))}
 
     def report_progress(
-        self, p: Participant, task_id: int, updates: list[StepUpdate] | list[dict[str, Any]], note: str = ""
+        self,
+        p: Participant,
+        task_id: int,
+        updates: list[StepUpdate] | list[dict[str, Any]],
+        note: str = "",
+        summary: str = "",
     ) -> dict[str, Any]:
         updates_ = [u if isinstance(u, StepUpdate) else StepUpdate.model_validate(u) for u in updates]
         if not updates_:
             raise HubError("report at least one step")
+        summary = summary.strip()
+        if len(summary) > SUMMARY_MAX:
+            raise HubError(f"keep the summary under {SUMMARY_MAX} characters; the evidence goes in the steps")
         with self._tx():
             row = self._task_row(p, task_id)
             if row["claimed_by"] != p.id:
@@ -847,15 +875,25 @@ class Hub:
                 status = TaskStatus.BLOCKED
             else:
                 status = TaskStatus.IN_PROGRESS
+            if status == TaskStatus.REVIEW and not summary:
+                summary = _clip(note.strip(), SUMMARY_MAX)  # clients that predate `summary` put it in the note
+            if status == TaskStatus.REVIEW and not summary and not row["summary"]:
+                raise HubError(
+                    "this report finishes the task: add a `summary`, a few lines for the reviewer with what you did "
+                    "and what you found. The full evidence stays in the steps, for whoever asks with get_task."
+                )
             self.db.execute(
-                "UPDATE tasks SET steps = ?, status = ?, lease_until = ?, updated_at = ? WHERE id = ?",
-                (store.dumps(steps), status.value,
+                "UPDATE tasks SET steps = ?, status = ?, summary = COALESCE(?, summary), lease_until = ?,"
+                " updated_at = ? WHERE id = ?",
+                (store.dumps(steps), status.value, summary or None,
                  None if status == TaskStatus.REVIEW else now + self._settings(topic).lease_s, now, task_id),
             )
             event = "task.review_requested" if status == TaskStatus.REVIEW else "task.progress"
             self._emit(row["topic_id"], event, p.id, {
-                "task_id": task_id, "title": row["title"], "status": status.value, "note": note.strip(),
-                "steps": [{"id": u.id, "status": u.status.value, "evidence": u.evidence.strip()} for u in updates_],
+                "task_id": task_id, "title": row["title"], "status": status.value, "summary": summary,
+                "note": _clip(note.strip(), SUMMARY_MAX),
+                "steps": [{"id": u.id, "status": u.status.value, "evidence": _clip(u.evidence.strip())}
+                          for u in updates_],
             }, audience=[row["created_by"]])
         return self.get_task(p, task_id)
 
@@ -1262,6 +1300,7 @@ class Hub:
                     self._waiters.discard(signal)
         finally:
             self._waiting[p.id] -= 1
+            self._waited[p.id] = self.clock()
 
     def sweep(self) -> None:
         now = self.clock()
@@ -1319,11 +1358,11 @@ class Hub:
         waiting_on: list[dict[str, Any]] = []
         tasks = []
         for r in self.db.execute("SELECT * FROM tasks WHERE topic_id = ? ORDER BY id", (topic_id,)).fetchall():
-            steps = store.loads(r["steps"])
             tasks.append({"id": r["id"], "title": r["title"], "status": r["status"], "assignee": r["assignee"],
                           "role": r["role"], "claimed_by": r["claimed_by"], "created_by": r["created_by"],
-                          "requires_human_review": bool(r["requires_human_review"]),
-                          "steps": [{"id": s["id"], "status": s["status"], "evidence": s["evidence"]} for s in steps]})
+                          "requires_human_review": bool(r["requires_human_review"]), "summary": r["summary"],
+                          "steps": [{"id": s["id"], "status": s["status"], "evidence": _clip(s["evidence"])}
+                                    for s in self._steps(r)]})
             if r["status"] == TaskStatus.QUEUED:
                 who = r["assignee"] or (f"role:{r['role']}" if r["role"] else "any member")
                 waiting_on.append({"who": who, "what": f"claim task {r['id']}"})
@@ -1393,7 +1432,7 @@ class Hub:
         # Tasks that need a human review go to the approvers, not to their creator.
         result["to_review"] = [
             {"id": t["id"], "topic": t["topic_id"], "title": t["title"], "created_by": t["created_by"],
-             "requires_human_review": bool(t["requires_human_review"])}
+             "summary": t["summary"], "requires_human_review": bool(t["requires_human_review"])}
             for t in tasks
             if t["status"] == TaskStatus.REVIEW and (
                 (p.is_approver and t["requires_human_review"])

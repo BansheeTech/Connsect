@@ -409,6 +409,9 @@ textarea.input {
   border-radius: 12px;
   background: var(--paper-raised);
 }
+.task-summary {
+  white-space: pre-line;
+}
 .card.warn {
   border-color: color-mix(in srgb, var(--wait) 35%, var(--rule));
   box-shadow: inset 3px 0 0 #e3a43a;

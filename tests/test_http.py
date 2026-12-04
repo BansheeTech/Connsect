@@ -82,8 +82,9 @@ def test_mcp_round_trip(server):
                 await call(hermes, "report_progress", task_id=task["id"],
                            steps=[{"id": 2, "status": "done", "evidence": "x"}])
             done = await call(hermes, "report_progress", task_id=task["id"],
-                              steps=[{"id": 1, "status": "done", "evidence": "cf-cache-status: MISS"}])
-            assert done["status"] == "review"
+                              steps=[{"id": 1, "status": "done", "evidence": "cf-cache-status: MISS"}],
+                              summary="Cache purged; the home now misses the cache.")
+            assert done["status"] == "review" and done["summary"].startswith("Cache purged")
 
             reviewed = await call(claude, "review_task", task_id=task["id"], accept=True)
             assert reviewed["status"] == "done"

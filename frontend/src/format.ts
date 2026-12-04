@@ -15,6 +15,7 @@ const STEP_TONE: Record<string, Tone> = {
   done: "success",
   blocked: "warn",
   failed: "danger",
+  cancelled: "neutral",
 };
 
 export function statusTone(status: string): Tone {
@@ -69,10 +70,13 @@ export function describe(e: HubEvent): Described {
     case "task.review_requested":
       return {
         text: e.type === "task.review_requested" ? `finished task #${d.task_id}, waiting for review` : `reported on task #${d.task_id} · now ${label(d.status)}`,
-        detail: [
-          ...(d.steps ?? []).map((s: any) => `step ${s.id}: ${label(s.status)}${s.evidence ? ` — ${s.evidence}` : ""}`),
-          ...(d.note ? [d.note] : []),
-        ].join("\n"),
+        detail:
+          e.type === "task.review_requested" && d.summary
+            ? d.summary
+            : [
+                ...(d.steps ?? []).map((s: any) => `step ${s.id}: ${label(s.status)}${s.evidence ? ` — ${s.evidence}` : ""}`),
+                ...(d.note ? [d.note] : []),
+              ].join("\n"),
         tone: e.type === "task.review_requested" ? "warn" : "info",
         taskId: d.task_id,
       };

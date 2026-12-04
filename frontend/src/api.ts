@@ -65,7 +65,7 @@ export interface Step {
   verify: string;
   needs_approval: boolean;
   approved: boolean;
-  status: "pending" | "in_progress" | "done" | "blocked" | "failed";
+  status: "pending" | "in_progress" | "done" | "blocked" | "failed" | "cancelled";
   evidence: string;
   effects: Effect[];
 }
@@ -81,6 +81,7 @@ export interface Task {
   role: string | null;
   claimed_by: string | null;
   lease_until: string | null;
+  summary: string | null;
   review_note: string | null;
   requires_human_review: boolean;
   steps: Step[];
@@ -111,6 +112,7 @@ export interface TopicStatus {
     claimed_by: string | null;
     created_by: string;
     requires_human_review: boolean;
+    summary: string | null;
     steps: { id: number; status: Step["status"]; evidence: string }[];
   }[];
   open_questions: { id: number; from: string; to: string; question: string; options: string[]; task_id: number | null }[];

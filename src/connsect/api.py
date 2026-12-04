@@ -81,6 +81,7 @@ class Claim(BaseModel):
 class Report(BaseModel):
     steps: list[StepUpdate]
     note: str = ""
+    summary: str = ""
 
 
 class Review(BaseModel):
@@ -410,7 +411,7 @@ def create_app(
 
     @app.post("/api/tasks/{task_id}/report")
     async def report(p: Me, task_id: int, body: Report) -> dict[str, Any]:
-        return hub.report_progress(p, task_id, body.steps, body.note)
+        return hub.report_progress(p, task_id, body.steps, body.note, body.summary)
 
     @app.post("/api/tasks/{task_id}/review")
     async def review(p: Me, task_id: int, body: Review) -> dict[str, Any]:

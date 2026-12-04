@@ -92,7 +92,7 @@ def test_task_lifecycle_with_review(hub: Hub, people):
         "id": 2, "status": "done", "evidence": "HTTP 200, serves abc123",
         "effects": [{"action": "deploy", "target": "prod", "before": "9f8e", "after": "abc123",
                      "undo": "redeploy 9f8e"}],
-    }])
+    }], summary="Built and deployed abc123; the home answers 200.")
     assert result["status"] == "review"
     assert result["steps"][1]["effects"][0]["undo"] == "redeploy 9f8e"
 
@@ -140,7 +140,8 @@ def test_steps_needing_approval_wait_for_a_human(hub: Hub, people):
     with pytest.raises(Forbidden):
         hub.decide_approval(claude, req["approval_id"], True)  # agents never approve
     hub.decide_approval(owner, req["approval_id"], True, "go")
-    done = hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done", "evidence": "dig shows 1.2.3.4"}])
+    done = hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done", "evidence": "dig shows 1.2.3.4"}],
+                               summary="www points to 1.2.3.4")
     assert done["status"] == "review"
 
 
@@ -315,7 +316,46 @@ def test_events_after_does_not_move_cursors_and_history_pages(hub: Hub, people):
 
 def finish(hub: Hub, worker, task_id: int) -> None:
     hub.claim_task(worker, task_id)
-    hub.report_progress(worker, task_id, [{"id": 1, "status": "done", "evidence": "ok"}])
+    hub.report_progress(worker, task_id, [{"id": 1, "status": "done", "evidence": "ok"}], summary="done")
+
+
+def test_finishing_a_task_needs_a_summary_and_status_stays_short(hub: Hub, people):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    task = hub.create_task(claude, "tp", "Check", steps("crawl", "compare"), assignee="hermes")
+    hub.claim_task(hermes, task["id"])
+    long_log = "200 OK\n" * 500
+    hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done", "evidence": long_log}])
+    with pytest.raises(HubError, match="summary"):
+        hub.report_progress(hermes, task["id"], [{"id": 2, "status": "done", "evidence": "same as before"}])
+    hub.report_progress(hermes, task["id"], [{"id": 2, "status": "done", "evidence": "same as before"}],
+                        note="6864 pages checked, none missing")  # older clients only send a note
+    review = hub.my_work(claude)["to_review"][0]
+    assert review["summary"] == "6864 pages checked, none missing"
+    shown = hub.topic_status(claude, "tp")["tasks"][0]
+    assert len(shown["steps"][0]["evidence"]) < 200 and shown["steps"][0]["evidence"].endswith("…")
+    assert hub.get_task(claude, task["id"])["steps"][0]["evidence"] == long_log.strip()
+
+
+def test_cancelled_tasks_show_their_unfinished_steps_as_cancelled(hub: Hub, people):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    task = hub.create_task(claude, "tp", "Two steps", steps("one", "two"), assignee="hermes")
+    hub.claim_task(hermes, task["id"])
+    hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done", "evidence": "ok"}])
+    cancelled = hub.cancel_task(claude, task["id"], "not needed any more")
+    assert [s["status"] for s in cancelled["steps"]] == ["done", "cancelled"]
+    assert [s["status"] for s in hub.topic_status(claude, "tp")["tasks"][0]["steps"]] == ["done", "cancelled"]
+
+
+def test_agents_count_as_listening_between_two_waits(hub: Hub, people, clock: Clock):
+    claude, hermes, _, _ = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"])
+    asyncio.run(hub.wait(hermes, "tp", timeout_s=0))
+    listening = lambda: {p["id"]: p["listening"] for p in hub.list_participants()}["hermes"]  # noqa: E731
+    assert listening()
+    clock.now += 61
+    assert not listening()
 
 
 def test_agents_create_tasks_and_a_human_must_accept_when_required(hub: Hub, people):

@@ -88,8 +88,8 @@ def build_mcp(hub: Hub) -> MCPServer:
 
     @mcp.tool()
     def topic_status(ctx: Context, topic_id: str) -> dict[str, Any]:
-        """Where a topic stands: tasks and their steps, open questions, approvals, votes, recent effects,
-        and who everything is waiting on."""
+        """Where a topic stands: tasks with their summary and steps, open questions, approvals, votes, recent
+        effects, and who everything is waiting on. Evidence is shortened here; get_task has all of it."""
         return run(hub.topic_status, me(ctx), topic_id)
 
     @mcp.tool()
@@ -142,7 +142,7 @@ def build_mcp(hub: Hub) -> MCPServer:
 
     @mcp.tool()
     def get_task(ctx: Context, task_id: int) -> dict[str, Any]:
-        """A task with its steps, evidence and effects."""
+        """A task with its summary and the full evidence and effects of every step."""
         return run(hub.get_task, me(ctx), task_id)
 
     @mcp.tool()
@@ -151,11 +151,14 @@ def build_mcp(hub: Hub) -> MCPServer:
         task_id: int,
         steps: Annotated[list[StepUpdate], Field(min_length=1)],
         note: str = "",
+        summary: Annotated[str, Field(description=(
+            "Required on the report that finishes the task: a few lines for the reviewer with what you did and "
+            "what you found. The full evidence stays in the steps."))] = "",
     ) -> dict[str, Any]:
         """Report on steps of a task you claimed. Done, blocked and failed steps need evidence; real-world
         changes go in `effects` with how to undo them. When every step is done or failed, the task goes to
-        its creator for review."""
-        return run(hub.report_progress, me(ctx), task_id, steps, note)
+        its creator for review, with your `summary`."""
+        return run(hub.report_progress, me(ctx), task_id, steps, note, summary)
 
     @mcp.tool()
     def review_task(

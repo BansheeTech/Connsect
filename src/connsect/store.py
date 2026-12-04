@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     claimed_by    TEXT,
     lease_until   REAL,
     review_note   TEXT,
+    summary       TEXT,
     requires_human_review INTEGER NOT NULL DEFAULT 0,
     created_at    REAL NOT NULL,
     updated_at    REAL NOT NULL
@@ -144,7 +145,7 @@ def connect(path: str) -> sqlite3.Connection:
 # CREATE TABLE IF NOT EXISTS does not touch existing tables: newer columns are added here.
 ADDED_COLUMNS: dict[str, dict[str, str]] = {
     "participants": {"client": "TEXT", "icon": "TEXT"},
-    "tasks": {"requires_human_review": "INTEGER NOT NULL DEFAULT 0"},
+    "tasks": {"requires_human_review": "INTEGER NOT NULL DEFAULT 0", "summary": "TEXT"},
 }
 
 
