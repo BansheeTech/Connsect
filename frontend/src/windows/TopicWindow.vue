@@ -12,6 +12,8 @@ import ClampedText from "../components/ClampedText.vue";
 import SideChoice from "../components/SideChoice.vue";
 import CancelQuestion from "../components/CancelQuestion.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
+import TextDialog from "../components/TextDialog.vue";
+import ComposeDialog from "../components/ComposeDialog.vue";
 
 const props = defineProps<{ topicId: string; _windowId?: string }>();
 // The goal and the close summary are already in the window; in the timeline they stay short.
@@ -134,6 +136,16 @@ async function send() {
   scrollToEnd(true);
 }
 
+// Long notes are written in a dialog; the draft is shared, so closing it keeps what was written.
+const composing = ref(false);
+async function sendFromDialog() {
+  await send();
+  if (!draft.value) composing.value = false;
+}
+
+// On phones the side column is a panel over the conversation, opened from the header.
+const sideOpen = ref(false);
+
 const composerEl = ref<HTMLTextAreaElement | null>(null);
 const mention = ref<{ start: number; query: string } | null>(null);
 const mentionIndex = ref(0);
@@ -237,8 +249,94 @@ function memberDetails(m: Member): string {
   return [clientLabel(m.client), presence].filter(Boolean).join(" · ");
 }
 
+// The side column: a tools row, what waits on you, and the rest of the topic in tabs.
+type SideTab = "tasks" | "files" | "members" | "activity";
+const TABS: { id: SideTab; label: string }[] = [
+  { id: "tasks", label: "Tasks" },
+  { id: "files", label: "Files" },
+  { id: "members", label: "Members" },
+  { id: "activity", label: "Activity" },
+];
+const TAB_KEY = "connsect.side-tab";
+const storedTab = localStorage.getItem(TAB_KEY);
+const sideTab = ref<SideTab>(TABS.some((t) => t.id === storedTab) ? (storedTab as SideTab) : "tasks");
+// The new tab's content comes in from the side the tab is on.
+const tabMotion = ref("tab-right");
+watch(sideTab, (tab, before) => {
+  localStorage.setItem(TAB_KEY, tab);
+  const order = TABS.map((t) => t.id);
+  tabMotion.value = order.indexOf(tab) > order.indexOf(before) ? "tab-right" : "tab-left";
+});
+
+const myApprovals = computed(() => (me.value.can_approve ? (status.value?.pending_approvals ?? []) : []));
+const otherApprovals = computed(() => (me.value.can_approve ? [] : (status.value?.pending_approvals ?? [])));
+const myQuestions = computed(() => (status.value?.open_questions ?? []).filter((q) => q.to === me.value.id));
+const otherQuestions = computed(() => (status.value?.open_questions ?? []).filter((q) => q.to !== me.value.id));
+const myProposals = computed(() => (status.value?.open_proposals ?? []).filter(canVote));
+const otherProposals = computed(() => (status.value?.open_proposals ?? []).filter((p) => !canVote(p)));
+const needsYou = computed(() => myApprovals.value.length + myQuestions.value.length + myProposals.value.length);
+// One item is open at a time, the first by default; the others are a line each.
+const needKeys = computed(() => [
+  ...myApprovals.value.map((a) => `a${a.id}`),
+  ...myQuestions.value.map((q) => `q${q.id}`),
+  ...myProposals.value.map((p) => `p${p.id}`),
+]);
+const openNeed = ref<string | null>(null);
+const expandedNeed = computed(() => (openNeed.value && needKeys.value.includes(openNeed.value) ? openNeed.value : needKeys.value[0]));
+// What waits on you is in "Needs you"; the tab tells what waits on the others.
+const othersWaiting = computed(() =>
+  (status.value?.waiting_on ?? []).filter((w) => w.who !== me.value.id && !(w.who === "a human approver" && me.value.can_approve)),
+);
+const activityCount = computed(() => otherApprovals.value.length + otherQuestions.value.length + otherProposals.value.length);
+const openTasks = computed(() => (status.value?.tasks ?? []).filter((t) => t.status !== "done" && t.status !== "cancelled").length);
+
+function tabCount(tab: SideTab): number {
+  const s = status.value;
+  if (!s) return 0;
+  return { tasks: openTasks.value, files: s.files.length, members: 0, activity: activityCount.value }[tab];
+}
+
+// Files that arrived while another tab was open mark the Files tab until it is opened.
+const filesSeen = ref<number | null>(null);
+const filesUnseen = computed(() => filesSeen.value !== null && (status.value?.files.length ?? 0) > filesSeen.value);
+watch(
+  () => [status.value?.files.length, sideTab.value] as const,
+  ([count, tab]) => {
+    if (count === undefined) return;
+    if (filesSeen.value === null || tab === "files" || count < filesSeen.value) filesSeen.value = count;
+  },
+);
+
+// The export menu closes when focus or a click goes elsewhere: some browsers never focus a clicked button.
+const exportOpen = ref(false);
+const exportMenu = ref<HTMLElement | null>(null);
+function onMenuBlur(e: FocusEvent) {
+  if (!exportMenu.value?.contains(e.relatedTarget as Node | null)) exportOpen.value = false;
+}
+const moreOpen = ref(false);
+const moreMenu = ref<HTMLElement | null>(null);
+function onMoreBlur(e: FocusEvent) {
+  if (!moreMenu.value?.contains(e.relatedTarget as Node | null)) moreOpen.value = false;
+}
+function onOutsidePointer(e: PointerEvent) {
+  const target = e.target as Node;
+  if (exportOpen.value && !exportMenu.value?.contains(target)) exportOpen.value = false;
+  if (moreOpen.value && !moreMenu.value?.contains(target)) moreOpen.value = false;
+}
+document.addEventListener("pointerdown", onOutsidePointer, true);
+onUnmounted(() => document.removeEventListener("pointerdown", onOutsidePointer, true));
+
+const settingsOpen = ref(false);
+const settingsText = computed(() => {
+  const s = topic.value?.settings;
+  if (!s) return "";
+  const lines = Object.entries(s).map(([k, v]) => `${k}: ${v}`);
+  return `${lines.join("\n")}\n\nOnly a human approver can change them.`;
+});
+
 const exporting = ref<"md" | "pdf" | null>(null);
 async function exportAs(format: "md" | "pdf") {
+  exportOpen.value = false;
   exporting.value = format;
   await attempt(() => api.exportTopic(props.topicId, format));
   exporting.value = null;
@@ -288,7 +386,10 @@ async function share(list: Iterable<File>) {
     uploading.value.push(f.name);
     const ok = await attempt(() => api.uploadFile(props.topicId, f));
     uploading.value.splice(uploading.value.indexOf(f.name), 1);
-    if (ok) toast(`Shared ${f.name}`, "done");
+    if (ok) {
+      toast(`Shared ${f.name}`, "done");
+      sideTab.value = "files";
+    }
   }
   await attempt(refresh);
 }
@@ -371,10 +472,39 @@ watch(adding, (on) => {
         <ClampedText v-if="topic?.goal" class="muted" :text="topic.goal" title="Goal" :owner-id="props._windowId" />
       </div>
       <AvatarStack v-if="members.length" :ids="members" :size="26" :max="6" />
-      <div v-if="!closed" class="row">
-        <button class="btn" @click="open.newTask(topicId)">New task</button>
-        <button class="btn" @click="open.propose(topicId)">Propose</button>
-        <button v-if="canClose" class="btn ghost" @click="open.closeTopic(topicId)">Close…</button>
+      <div class="row head-actions">
+        <template v-if="!closed">
+          <button class="btn head-action" @click="open.newTask(topicId)">New task</button>
+          <button class="btn head-action" @click="open.propose(topicId)">Propose</button>
+          <button v-if="canClose" class="btn ghost head-action" @click="open.closeTopic(topicId)">Close…</button>
+          <!-- On phones the three actions fold into one menu, so the header keeps to one line. -->
+          <div ref="moreMenu" class="tool-menu head-more" @focusout="onMoreBlur">
+            <button
+              class="btn head-more-btn"
+              :class="{ on: moreOpen }"
+              title="New task, propose, close"
+              aria-label="More actions"
+              aria-haspopup="menu"
+              :aria-expanded="moreOpen"
+              @click="moreOpen = !moreOpen"
+              @keydown.esc="moreOpen = false"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="5" cy="12" r="1.8" />
+                <circle cx="12" cy="12" r="1.8" />
+                <circle cx="19" cy="12" r="1.8" />
+              </svg>
+            </button>
+            <div v-if="moreOpen" class="tool-popover" role="menu" @keydown.esc="moreOpen = false">
+              <button role="menuitem" @click="(moreOpen = false), open.newTask(topicId)">New task<span class="muted small">Queue work with steps to verify</span></button>
+              <button role="menuitem" @click="(moreOpen = false), open.propose(topicId)">Propose<span class="muted small">Put a decision to a vote</span></button>
+              <button v-if="canClose" role="menuitem" @click="(moreOpen = false), open.closeTopic(topicId)">Close…<span class="muted small">End the topic with a summary</span></button>
+            </div>
+          </div>
+        </template>
+        <button class="btn side-toggle" :aria-expanded="sideOpen" title="Tasks, files, members and what needs you" @click="sideOpen = true">
+          Details<span v-if="needsYou" class="badge">{{ needsYou }}</span>
+        </button>
       </div>
     </header>
 
@@ -463,32 +593,37 @@ watch(adding, (on) => {
               <span v-if="m.kind === 'agent'" class="muted small mentions-state">{{ m.listening ? "listening" : m.online ? "connected" : "offline" }}</span>
             </li>
           </ul>
-          <textarea
-            ref="composerEl"
-            v-model="draft"
-            rows="2"
-            placeholder="Write a note. Type @ to address someone. Enter sends, Shift+Enter breaks the line."
-            @keydown="onKey"
-            @input="trackMention"
-            @click="trackMention"
-            @keyup.left="trackMention"
-            @keyup.right="trackMention"
-            @blur="mention = null"
-          />
+          <div class="composer-field">
+            <textarea
+              ref="composerEl"
+              v-model="draft"
+              rows="1"
+              placeholder="Write a note, @ to address someone"
+              aria-label="Write a note. Enter sends, Shift+Enter breaks the line."
+              @keydown="onKey"
+              @input="trackMention"
+              @click="trackMention"
+              @keyup.left="trackMention"
+              @keyup.right="trackMention"
+              @blur="mention = null"
+            />
+            <button type="button" class="composer-expand" title="Write in a larger box" aria-label="Write in a larger box" @click="composing = true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" />
+              </svg>
+            </button>
+          </div>
           <p v-if="uploading.length" class="composer-uploading muted small" role="status">Sharing {{ uploading.join(", ") }}…</p>
           <input ref="fileInput" type="file" multiple hidden @change="onPick" />
-          <button
-            type="button"
-            class="btn ghost composer-attach"
-            :title="`Share a file with this topic (up to ${maxMb} MB)`"
-            aria-label="Share a file"
-            @click="fileInput?.click()"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" />
-            </svg>
-          </button>
-          <button class="btn primary" :disabled="sending || !draft.trim()">Send</button>
+          <button class="btn primary composer-send" :disabled="sending || !draft.trim()">Send</button>
+          <ComposeDialog
+            v-model:visible="composing"
+            v-model:draft="draft"
+            :title="`Note to ${topic?.title ?? topicId}`"
+            :sending="sending"
+            :owner-id="props._windowId"
+            @send="sendFromDialog"
+          />
         </form>
         <div v-else class="closed-banner">
           <b>Closed</b> <span class="muted">{{ time(topic?.closed_at) }}</span>
@@ -496,76 +631,147 @@ watch(adding, (on) => {
         </div>
       </section>
 
-      <aside v-if="status" class="side scroll">
-        <section v-if="status.waiting_on.length" class="block">
-          <h4>Waiting on</h4>
-          <p v-for="(w, i) in status.waiting_on" :key="i" class="waiting">
-            <Avatar v-if="participant(w.who)" :id="w.who" :size="20" />
-            <span><b>{{ nameOf(w.who, true) }}</b> to {{ w.what }}</span>
-          </p>
-        </section>
+      <aside v-if="status" class="side" :class="{ open: sideOpen }" @keydown.esc="sideOpen = false">
+        <div class="side-tools">
+          <button class="tool side-close" title="Back to the conversation" aria-label="Back to the conversation" @click="sideOpen = false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M15 5l-7 7 7 7" />
+            </svg>
+          </button>
+          <button class="side-id" :title="copiedId ? 'Copied' : 'Copy the id to tell an agent which topic to join'" @click="copyId">
+            <span class="side-id-text">{{ topicId }}</span>
+            <span class="side-id-state">{{ copiedId ? "Copied" : "Copy" }}</span>
+          </button>
+          <div class="side-tool-row">
+            <button v-if="canShare" class="tool" title="Share a file with this topic" aria-label="Share a file" @click="fileInput?.click()">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" />
+              </svg>
+            </button>
+            <div ref="exportMenu" class="tool-menu" @focusout="onMenuBlur">
+              <button
+                class="tool"
+                :class="{ on: exportOpen }"
+                title="Export the conversation"
+                aria-label="Export the conversation"
+                aria-haspopup="menu"
+                :aria-expanded="exportOpen"
+                :disabled="exporting !== null"
+                @click="exportOpen = !exportOpen"
+                @keydown.esc="exportOpen = false"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 4v11M7 10l5 5 5-5" />
+                  <path d="M5 20h14" />
+                </svg>
+              </button>
+              <div v-if="exportOpen" class="tool-popover" role="menu" @keydown.esc="exportOpen = false">
+                <button role="menuitem" @click="exportAs('md')">Markdown<span class="muted small">Plain text, for agents and repos</span></button>
+                <button role="menuitem" @click="exportAs('pdf')">PDF<span class="muted small">With the hub's look, to share</span></button>
+                <p class="muted small">The whole conversation as you see it, in your time zone.</p>
+              </div>
+            </div>
+            <button class="tool" title="Session settings" aria-label="Session settings" @click="settingsOpen = true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+                <circle cx="16" cy="7" r="2" />
+                <circle cx="10" cy="17" r="2" />
+              </svg>
+            </button>
+          </div>
+          <TextDialog v-model:visible="settingsOpen" :text="settingsText" title="Session settings" :owner-id="props._windowId" />
+        </div>
 
-        <section v-if="status.pending_approvals.length" class="block">
-          <h4>Approvals</h4>
-          <article v-for="a in status.pending_approvals" :key="a.id" class="card warn">
-            <p class="card-head small"><Avatar :id="a.requested_by" :size="20" /><span><b>{{ nameOf(a.requested_by) }}</b> asks for step {{ a.step_id }} of task #{{ a.task_id }}</span></p>
-            <p class="small">{{ a.reason }}</p>
-            <template v-if="me.can_approve">
+        <div class="side-scroll scroll">
+        <section v-if="needsYou" class="block needs-you">
+          <h4>Needs you <span class="count">{{ needsYou }}</span></h4>
+          <template v-for="a in myApprovals" :key="`a${a.id}`">
+            <article v-if="expandedNeed === `a${a.id}`" class="card warn">
+              <p class="card-head small"><Avatar :id="a.requested_by" :size="20" /><span><b>{{ nameOf(a.requested_by) }}</b> asks for step {{ a.step_id }} of task #{{ a.task_id }}</span></p>
+              <p class="small">{{ a.reason }}</p>
               <input v-model="approvalNotes[a.id]" class="input small" placeholder="Note (optional)" />
               <div class="row">
                 <button class="btn small primary" @click="act(() => api.decide(a.id, true, approvalNotes[a.id] ?? ''))">Approve</button>
                 <button class="btn small danger" @click="act(() => api.decide(a.id, false, approvalNotes[a.id] ?? ''))">Deny</button>
+                <button class="link small" @click="open.task(a.task_id)">Open task</button>
               </div>
-            </template>
-          </article>
-        </section>
-
-        <section v-if="status.open_questions.length" class="block">
-          <h4>Questions</h4>
+            </article>
+            <button v-else class="need-row" @click="openNeed = `a${a.id}`">
+              <Avatar :id="a.requested_by" :size="20" :presence="false" />
+              <span class="grow">
+                <span class="block-line small"><b>{{ nameOf(a.requested_by) }}</b> asks to run step {{ a.step_id }}</span>
+                <span class="block-line muted small ellipsis">{{ a.reason }}</span>
+              </span>
+            </button>
+          </template>
+          <template v-for="q in myQuestions" :key="`q${q.id}`">
+          <button v-if="expandedNeed !== `q${q.id}`" class="need-row" @click="openNeed = `q${q.id}`">
+            <Avatar :id="q.from" :size="20" :presence="false" />
+            <span class="grow">
+              <span class="block-line small"><b>{{ nameOf(q.from) }}</b> asks you</span>
+              <span class="block-line muted small ellipsis">{{ q.question }}</span>
+            </span>
+          </button>
           <SideChoice
-            v-for="q in status.open_questions"
-            :key="q.id"
+            v-else
             :text="q.question"
             :options="q.options"
-            :actionable="q.to === me.id"
-            :title="`${nameOf(q.from)} asks ${q.to === me.id ? 'you' : nameOf(q.to)}`"
+            actionable
+            :title="`${nameOf(q.from)} asks you`"
             inbox-label="Answer in Inbox"
             :owner-id="props._windowId"
             @pick="(o) => act(() => api.answer(q.id, o))"
             @inbox="inInbox({ question: q.id })"
           >
-            <p class="card-head small"><Avatar :id="q.from" :size="20" /><span><b>{{ nameOf(q.from) }}</b> asks {{ q.to === me.id ? "you" : nameOf(q.to) }}</span></p>
-            <template v-if="cancelLabel(q)" #actions>
-              <CancelQuestion :label="cancelLabel(q)!" small @confirm="(reason) => act(() => api.cancelQuestion(q.id, reason))" />
+            <p class="card-head small"><Avatar :id="q.from" :size="20" /><span><b>{{ nameOf(q.from) }}</b> asks you</span></p>
+            <template #actions>
+              <CancelQuestion label="Turn down" small @confirm="(reason) => act(() => api.cancelQuestion(q.id, reason))" />
             </template>
           </SideChoice>
-        </section>
-
-        <section v-if="status.open_proposals.length" class="block">
-          <h4>Proposals</h4>
+          </template>
+          <template v-for="p in myProposals" :key="`p${p.id}`">
+          <button v-if="expandedNeed !== `p${p.id}`" class="need-row" @click="openNeed = `p${p.id}`">
+            <span class="need-glyph" aria-hidden="true">✓</span>
+            <span class="grow">
+              <span class="block-line small"><b>Your vote</b></span>
+              <span class="block-line muted small ellipsis">{{ p.question }}</span>
+            </span>
+          </button>
           <SideChoice
-            v-for="p in status.open_proposals"
-            :key="p.id"
+            v-else
             :text="p.question"
             :options="p.options"
-            :actionable="canVote(p)"
+            actionable
             title="Proposal"
             inbox-label="Vote in Inbox"
             :owner-id="props._windowId"
             @pick="(o) => act(() => api.vote(p.id, o))"
             @inbox="inInbox({ proposal: p.id })"
           >
-            <template #below>
-              <p class="muted small">Policy: {{ p.policy }}</p>
-              <p v-for="(o, who) in p.votes" :key="who" class="card-head small"><Avatar :id="String(who)" :size="18" :presence="false" /><span class="muted ellipsis" :title="o">{{ o }}</span></p>
-              <p v-if="!canVote(p) && p.missing_votes.length" class="muted small">Waiting for {{ p.missing_votes.map((id) => nameOf(id)).join(", ") }}</p>
-            </template>
+            <p class="card-head small"><b>Your vote</b><span class="muted">policy: {{ p.policy }}</span></p>
           </SideChoice>
+          </template>
         </section>
 
-        <section class="block">
-          <h4>Tasks</h4>
-          <p v-if="!status.tasks.length" class="muted small">No tasks yet.</p>
+        <div class="tabs" role="tablist" aria-label="Topic">
+          <button
+            v-for="t in TABS"
+            :key="t.id"
+            role="tab"
+            class="tab"
+            :class="{ on: sideTab === t.id }"
+            :aria-selected="sideTab === t.id"
+            @click="sideTab = t.id"
+          >
+            {{ t.label }}<span v-if="tabCount(t.id)" class="count">{{ tabCount(t.id) }}</span><span v-if="t.id === 'files' && filesUnseen" class="tab-dot" title="New files" />
+          </button>
+        </div>
+
+        <div class="tab-panel" role="tabpanel">
+        <Transition :name="tabMotion" mode="out-in">
+        <div :key="sideTab" class="tab-content">
+        <section v-if="sideTab === 'tasks'" class="block">
+          <p v-if="!status.tasks.length" class="muted small">No tasks yet. Queue one with New task, at the top of the window.</p>
           <button v-for="t in status.tasks" :key="t.id" class="list-item compact" @click="open.task(t.id, t.title)">
             <Avatar v-if="t.claimed_by" :id="t.claimed_by" :size="22" :presence="false" />
             <span class="grow">
@@ -581,12 +787,8 @@ watch(adding, (on) => {
           </button>
         </section>
 
-        <section class="block">
-          <div class="row between">
-            <h4>Files</h4>
-            <button v-if="canShare" class="link small" @click="fileInput?.click()">Share a file</button>
-          </div>
-          <p v-if="!status.files.length" class="muted small">{{ canShare ? "Drop files on this window to share them with its members and their agents." : "No files were shared." }}</p>
+        <section v-else-if="sideTab === 'files'" class="block">
+          <p v-if="!status.files.length" class="muted small">{{ canShare ? "Drop files on this window, or use the clip, to share them with its members and their agents." : "No files were shared." }}</p>
           <div v-for="f in status.files" :key="f.id" class="file-row small">
             <span class="file-glyph" aria-hidden="true">{{ extension(f.name) }}</span>
             <span class="grow">
@@ -606,31 +808,9 @@ watch(adding, (on) => {
           />
         </section>
 
-        <section class="block">
-          <h4>Topic id</h4>
-          <div class="topic-id">
-            <code class="grow">{{ topicId }}</code>
-            <button class="btn small" title="Copy it to tell an agent which topic to join" @click="copyId">{{ copiedId ? "Copied" : "Copy" }}</button>
-          </div>
-        </section>
-
-        <section class="block">
-          <h4>Export</h4>
-          <div class="row">
-            <button class="btn small" :disabled="exporting !== null" title="Download the conversation as a Markdown file" @click="exportAs('md')">
-              {{ exporting === "md" ? "Exporting…" : "Markdown" }}
-            </button>
-            <button class="btn small" :disabled="exporting !== null" title="Download the conversation as a PDF" @click="exportAs('pdf')">
-              {{ exporting === "pdf" ? "Exporting…" : "PDF" }}
-            </button>
-          </div>
-          <p class="muted small">The whole conversation as you see it, with times in your time zone.</p>
-        </section>
-
-        <section class="block">
-          <div class="row between">
-            <h4>Members</h4>
-            <button v-if="canManage" class="link small" @click="adding = !adding">{{ adding ? "Done" : "Add people" }}</button>
+        <section v-else-if="sideTab === 'members'" class="block">
+          <div v-if="canManage" class="row end">
+            <button class="link small" @click="adding = !adding">{{ adding ? "Done" : "Add people" }}</button>
           </div>
           <div v-for="m in status.members" :key="m.id" class="member-row small">
             <Avatar :id="m.id" :size="30" presence />
@@ -662,22 +842,75 @@ watch(adding, (on) => {
           />
         </section>
 
-        <section v-if="status.recent_effects.length" class="block">
-          <h4>Recent effects</h4>
-          <div v-for="f in status.recent_effects" :key="f.seq" class="effect small">
-            <b>{{ f.action }}</b> · {{ f.target }}
-            <div class="mono muted">{{ f.before || "?" }} → {{ f.after || "?" }}</div>
-            <div class="muted">undo: {{ f.undo }}</div>
-          </div>
-        </section>
-
-        <section v-if="topic" class="block">
-          <details>
-            <summary class="muted small">Session settings</summary>
-            <p v-for="(v, k) in topic.settings" :key="k" class="small mono">{{ k }}: {{ v }}</p>
-            <p class="muted small">Only a human approver can change them.</p>
-          </details>
-        </section>
+        <template v-else>
+          <p v-if="!activityCount && !status.recent_effects.length" class="muted small">
+            Questions, votes and approvals between others, and the changes agents make, show up here.
+          </p>
+          <section v-if="othersWaiting.length" class="block">
+            <h4>Waiting on</h4>
+            <p v-for="(w, i) in othersWaiting" :key="i" class="waiting">
+              <Avatar v-if="participant(w.who)" :id="w.who" :size="20" />
+              <span><b>{{ nameOf(w.who, true) }}</b> to {{ w.what }}</span>
+            </p>
+          </section>
+          <section v-if="otherApprovals.length" class="block">
+            <h4>Approvals</h4>
+            <article v-for="a in otherApprovals" :key="a.id" class="card warn">
+              <p class="card-head small"><Avatar :id="a.requested_by" :size="20" /><span><b>{{ nameOf(a.requested_by) }}</b> asks for step {{ a.step_id }} of task #{{ a.task_id }}</span></p>
+              <p class="small">{{ a.reason }}</p>
+              <p class="muted small">A human approver decides.</p>
+            </article>
+          </section>
+          <section v-if="otherQuestions.length" class="block">
+            <h4>Questions</h4>
+            <SideChoice
+              v-for="q in otherQuestions"
+              :key="q.id"
+              :text="q.question"
+              :options="q.options"
+              :actionable="false"
+              :title="`${nameOf(q.from)} asks ${nameOf(q.to)}`"
+              inbox-label="Answer in Inbox"
+              :owner-id="props._windowId"
+            >
+              <p class="card-head small"><Avatar :id="q.from" :size="20" /><span><b>{{ nameOf(q.from) }}</b> asks {{ nameOf(q.to) }}</span></p>
+              <template v-if="cancelLabel(q)" #actions>
+                <CancelQuestion :label="cancelLabel(q)!" small @confirm="(reason) => act(() => api.cancelQuestion(q.id, reason))" />
+              </template>
+            </SideChoice>
+          </section>
+          <section v-if="otherProposals.length" class="block">
+            <h4>Proposals</h4>
+            <SideChoice
+              v-for="p in otherProposals"
+              :key="p.id"
+              :text="p.question"
+              :options="p.options"
+              :actionable="false"
+              title="Proposal"
+              inbox-label="Vote in Inbox"
+              :owner-id="props._windowId"
+            >
+              <template #below>
+                <p class="muted small">Policy: {{ p.policy }}</p>
+                <p v-for="(o, who) in p.votes" :key="who" class="card-head small"><Avatar :id="String(who)" :size="18" :presence="false" /><span class="muted ellipsis" :title="o">{{ o }}</span></p>
+                <p v-if="p.missing_votes.length" class="muted small">Waiting for {{ p.missing_votes.map((id) => nameOf(id)).join(", ") }}</p>
+              </template>
+            </SideChoice>
+          </section>
+          <section v-if="status.recent_effects.length" class="block">
+            <h4>Recent effects</h4>
+            <div v-for="f in status.recent_effects" :key="f.seq" class="effect small">
+              <b>{{ f.action }}</b> · {{ f.target }}
+              <div class="mono muted">{{ f.before || "?" }} → {{ f.after || "?" }}</div>
+              <div class="muted">undo: {{ f.undo }}</div>
+            </div>
+          </section>
+        </template>
+        </div>
+        </Transition>
+        </div>
+        </div>
       </aside>
     </div>
   </div>

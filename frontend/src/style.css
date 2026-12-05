@@ -651,7 +651,7 @@ textarea.input {
 }
 .topic-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 16px;
   padding: 16px 18px 14px;
   border-bottom: 1px solid var(--rule);
@@ -711,7 +711,18 @@ textarea.input {
 .topic-head .avatar-stack {
   align-self: center;
 }
+.head-more {
+  display: none;
+}
+.head-more-btn {
+  width: 32px;
+  padding: 0;
+}
+.head-more-btn.on {
+  border-color: var(--ink-3);
+}
 .topic-body {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -966,14 +977,276 @@ textarea.input {
   font-size: 13px;
 }
 .side {
-  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  min-height: 0;
+  min-width: 0;
+}
+/* The topic's id and its tools stay put; the rest scrolls under them. */
+.side-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 10px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.side-id {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.side-id:hover {
+  border-color: var(--ink-3);
+}
+.side-id-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-variation-settings: var(--monospace);
+  font-size: 12px;
+}
+.side-id-state {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.side-tool-row {
+  display: flex;
+  gap: 2px;
+}
+.tool {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.tool:hover:not(:disabled),
+.tool.on {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.tool-menu {
+  position: relative;
+}
+.tool-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  padding: 6px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 10px;
+  background: var(--paper-raised);
+  box-shadow: 0 10px 28px rgba(6, 9, 14, 0.22);
+}
+.tool-popover button {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+.tool-popover button:hover,
+.tool-popover button:focus-visible {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.tool-popover button .small {
+  font-weight: 450;
+}
+.tool-popover p {
+  padding: 6px 9px 3px;
+  border-top: 1px solid var(--rule);
+  margin-top: 4px;
+}
+.side-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 14px 14px 18px 16px;
   overflow-x: hidden;
 }
-.side > .block {
+.side-scroll .block {
   min-width: 0;
+}
+.count {
+  margin-left: 5px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.needs-you h4,
+.needs-you h4 .count {
+  color: var(--wait);
+}
+/* A waiting item folded to one line; the amber edge says it is yours to act on. */
+.need-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--paper-raised);
+  box-shadow: inset 3px 0 0 var(--wait);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.need-row:hover {
+  border-color: var(--ink-3);
+}
+.needs-you .card {
+  box-shadow: inset 3px 0 0 var(--wait);
+}
+.need-glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--wait-wash);
+  color: var(--wait);
+  font-size: 12px;
+  font-weight: 700;
+}
+/* Index tabs: the open one is cut from the same sheet as the panel under it. */
+.tabs {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 1px;
+  margin-bottom: -1px;
+}
+.tab {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 4px 8px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 9px 9px 0 0;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+.tab .count {
+  margin-left: 4px;
+}
+.tab:hover {
+  color: var(--ink);
+}
+.tab.on {
+  border-color: var(--rule);
+  background: var(--paper-raised);
+  color: var(--ink);
+}
+.tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--info);
+}
+.tab-panel {
+  min-width: 0;
+  margin-top: -18px;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--paper-raised);
+  overflow: hidden;
+}
+.tab-content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+/* Switching tabs: the old content leaves quickly, the new one slides in from the tab's side. */
+.tab-right-enter-active,
+.tab-left-enter-active {
+  transition:
+    opacity 0.18s ease-out,
+    transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+.tab-right-leave-active,
+.tab-left-leave-active {
+  transition:
+    opacity 0.1s ease-in,
+    transform 0.1s ease-in;
+}
+.tab-right-enter-from,
+.tab-left-leave-to {
+  opacity: 0;
+  transform: translateX(14px);
+}
+.tab-left-enter-from,
+.tab-right-leave-to {
+  opacity: 0;
+  transform: translateX(-14px);
+}
+.tabs:has(.tab:first-child.on) + .tab-panel {
+  border-top-left-radius: 0;
+}
+.tab-panel .card,
+.tab-panel .list-item {
+  background: var(--paper);
 }
 /* Long questions take three lines in the side column; the whole text is one click away. */
 .clamp-3 {
@@ -1109,11 +1382,86 @@ textarea.input {
 .drop-card b {
   color: var(--ink);
 }
-.composer-attach {
-  width: 38px;
+/* One line, as tall as Send; longer notes go to the dialog behind the expand button. */
+.composer-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.composer .composer-field textarea {
+  display: block;
+  width: 100%;
   height: 38px;
+  padding: 9px 38px 9px 11px;
+  line-height: 18px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.composer-field textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-expand {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.composer-expand:hover,
+.composer-expand:focus-visible {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.composer-send {
+  height: 38px;
   flex: none;
+}
+.compose-body {
+  padding: 14px 16px 8px;
+}
+.compose-field {
+  display: block;
+  width: 100%;
+  min-height: 240px;
+  max-height: 60vh;
+  padding: 12px 14px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 10px;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+  font-variation-settings: var(--casual);
+  font-size: 14.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.compose-field:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+.compose-actions {
+  align-items: center;
+}
+.compose-hint {
+  margin-right: auto;
+}
+/* The side column opens as a panel on phones only. */
+.side-toggle,
+.side-close {
+  display: none;
+}
+.side-toggle .badge {
+  margin-left: 6px;
 }
 .composer-uploading {
   position: absolute;
@@ -1706,15 +2054,25 @@ a.btn {
   .topic-head h2 {
     font-size: 16px;
   }
+  /* One line under the title: who is here on the left, the menu and Details on the right. */
   .topic-head > .row {
     margin-left: auto;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+    gap: 6px;
   }
   .topic-head > .row .btn {
-    height: 28px;
+    height: 30px;
     padding: 0 10px;
     font-size: 12.5px;
+  }
+  .topic-head > .row .head-more-btn {
+    width: 32px;
+    padding: 0;
+  }
+  .head-action {
+    display: none;
+  }
+  .head-more {
+    display: block;
   }
   .listen-warn {
     padding: 6px 40px 6px 12px;
@@ -1723,8 +2081,42 @@ a.btn {
   .warn-hint {
     display: none;
   }
+  /* Details slides in from the right, where its button is, and back out the same way. It stays
+     rendered off screen, hidden from focus and screen readers until it opens. */
+  .topic-body {
+    overflow: hidden;
+  }
   .side {
-    display: none;
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    background: var(--paper);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+      transform 0.24s cubic-bezier(0.4, 0, 1, 1),
+      box-shadow 0.24s ease,
+      visibility 0s linear 0.24s;
+  }
+  .side.open {
+    transform: none;
+    visibility: visible;
+    box-shadow: -16px 0 36px rgba(6, 9, 14, 0.28);
+    transition:
+      transform 0.32s cubic-bezier(0.2, 0, 0, 1),
+      box-shadow 0.32s ease,
+      visibility 0s;
+  }
+  .side-toggle {
+    display: inline-flex;
+  }
+  .compose-hint {
+    visibility: hidden;
+  }
+  .side-close {
+    display: grid;
+    flex: none;
+    margin-left: -6px;
   }
   .who-name,
   .room-label,
@@ -1744,6 +2136,21 @@ a.btn {
   .dock-new {
     width: 34px;
     padding: 0;
+  }
+  /* The icon fills the button, so the count sits on its corner, cut out from the dock. */
+  .dock-inbox {
+    position: relative;
+    margin-right: 6px;
+  }
+  .dock-inbox .badge {
+    position: absolute;
+    top: -5px;
+    right: -4px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    font-size: 10.5px;
+    box-shadow: 0 0 0 2px var(--paper);
   }
   .dock-inbox-glyph,
   .dock-new-glyph,
