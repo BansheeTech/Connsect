@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from "vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
 import { api, type Topic } from "../api";
 import { attempt, nameOf, participant, refreshWork, state } from "../state";
 import { label, statusTone, time } from "../format";
@@ -52,10 +52,31 @@ async function act(fn: () => Promise<unknown>) {
 function titleOf(topicId: string): string {
   return state.topics.find((t) => t.id === topicId)?.title ?? topicId;
 }
+
+// A topic window can send a question or proposal here: scroll to its card and mark it for a moment.
+// The card may not be listed yet while the inbox loads, so this runs again when the work changes.
+const paneEl = ref<HTMLElement | null>(null);
+watch(
+  () => [state.inboxFocus?.n, work.value],
+  async () => {
+    const focus = state.inboxFocus;
+    if (!focus) return;
+    await nextTick();
+    const selector = focus.question !== undefined ? `[data-question="${focus.question}"]` : `[data-proposal="${focus.proposal}"]`;
+    const card = paneEl.value?.querySelector<HTMLElement>(selector);
+    if (!card) return;
+    state.inboxFocus = null;
+    card.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card.classList.remove("flash");
+    void card.offsetWidth;
+    card.classList.add("flash");
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
-  <div class="pane scroll">
+  <div ref="paneEl" class="pane scroll">
     <section v-if="work?.approvals_to_decide.length" class="block">
       <h3>Approvals</h3>
       <article v-for="a in work.approvals_to_decide" :key="a.id" class="card warn">
@@ -78,7 +99,7 @@ function titleOf(topicId: string): string {
 
     <section v-if="work?.questions_for_me.length" class="block">
       <h3>Questions for you</h3>
-      <article v-for="q in work.questions_for_me" :key="q.id" class="card">
+      <article v-for="q in work.questions_for_me" :key="q.id" class="card" :data-question="q.id">
         <div class="card-head">
           <Avatar :id="q.from" :size="28" />
           <span class="grow">
@@ -95,7 +116,7 @@ function titleOf(topicId: string): string {
 
     <section v-if="work?.votes_for_me.length" class="block">
       <h3>Your vote</h3>
-      <article v-for="p in work.votes_for_me" :key="p.id" class="card">
+      <article v-for="p in work.votes_for_me" :key="p.id" class="card" :data-proposal="p.id">
         <p class="muted small">{{ titleOf(p.topic) }}</p>
         <p class="card-title">{{ p.question }}</p>
         <div class="row wrap">

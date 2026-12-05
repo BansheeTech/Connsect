@@ -9,6 +9,7 @@ import ParticipantPicker from "../components/ParticipantPicker.vue";
 import Avatar from "../components/Avatar.vue";
 import AvatarStack from "../components/AvatarStack.vue";
 import ClampedText from "../components/ClampedText.vue";
+import SideChoice from "../components/SideChoice.vue";
 
 const props = defineProps<{ topicId: string; _windowId?: string }>();
 // The goal and the close summary are already in the window; in the timeline they stay short.
@@ -198,6 +199,11 @@ async function act(fn: () => Promise<unknown>) {
     await attempt(refresh);
     await attempt(refreshWork);
   }
+}
+
+function inInbox(target: { question: number } | { proposal: number }) {
+  state.inboxFocus = { ...target, n: (state.inboxFocus?.n ?? 0) + 1 };
+  open.inbox();
 }
 
 const canVote = (p: TopicStatus["open_proposals"][number]) =>
@@ -399,26 +405,42 @@ watch(adding, (on) => {
 
         <section v-if="status.open_questions.length" class="block">
           <h4>Questions</h4>
-          <article v-for="q in status.open_questions" :key="q.id" class="card">
+          <SideChoice
+            v-for="q in status.open_questions"
+            :key="q.id"
+            :text="q.question"
+            :options="q.options"
+            :actionable="q.to === me.id"
+            :title="`${nameOf(q.from)} asks ${q.to === me.id ? 'you' : nameOf(q.to)}`"
+            inbox-label="Answer in Inbox"
+            :owner-id="props._windowId"
+            @pick="(o) => act(() => api.answer(q.id, o))"
+            @inbox="inInbox({ question: q.id })"
+          >
             <p class="card-head small"><Avatar :id="q.from" :size="20" /><span><b>{{ nameOf(q.from) }}</b> asks {{ q.to === me.id ? "you" : nameOf(q.to) }}</span></p>
-            <p class="small clamp-3">{{ q.question }}</p>
-            <div v-if="q.to === me.id" class="row wrap">
-              <button v-for="o in q.options" :key="o" class="btn small option" :title="o" @click="act(() => api.answer(q.id, o))"><span>{{ o }}</span></button>
-            </div>
-            <p v-else class="muted small clamp-3">{{ q.options.join(" · ") }}</p>
-          </article>
+          </SideChoice>
         </section>
 
         <section v-if="status.open_proposals.length" class="block">
           <h4>Proposals</h4>
-          <article v-for="p in status.open_proposals" :key="p.id" class="card">
-            <p class="small clamp-3">{{ p.question }} <span class="muted">({{ p.policy }})</span></p>
-            <p v-for="(o, who) in p.votes" :key="who" class="card-head small"><Avatar :id="String(who)" :size="18" :presence="false" /><span class="muted ellipsis" :title="o">{{ o }}</span></p>
-            <div v-if="canVote(p)" class="row wrap">
-              <button v-for="o in p.options" :key="o" class="btn small option" :title="o" @click="act(() => api.vote(p.id, o))"><span>{{ o }}</span></button>
-            </div>
-            <p v-else-if="p.missing_votes.length" class="muted small">Waiting for {{ p.missing_votes.map((id) => nameOf(id)).join(", ") }}</p>
-          </article>
+          <SideChoice
+            v-for="p in status.open_proposals"
+            :key="p.id"
+            :text="p.question"
+            :options="p.options"
+            :actionable="canVote(p)"
+            title="Proposal"
+            inbox-label="Vote in Inbox"
+            :owner-id="props._windowId"
+            @pick="(o) => act(() => api.vote(p.id, o))"
+            @inbox="inInbox({ proposal: p.id })"
+          >
+            <template #below>
+              <p class="muted small">Policy: {{ p.policy }}</p>
+              <p v-for="(o, who) in p.votes" :key="who" class="card-head small"><Avatar :id="String(who)" :size="18" :presence="false" /><span class="muted ellipsis" :title="o">{{ o }}</span></p>
+              <p v-if="!canVote(p) && p.missing_votes.length" class="muted small">Waiting for {{ p.missing_votes.map((id) => nameOf(id)).join(", ") }}</p>
+            </template>
+          </SideChoice>
         </section>
 
         <section class="block">

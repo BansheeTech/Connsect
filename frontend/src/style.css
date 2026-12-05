@@ -414,6 +414,17 @@ textarea.input {
 .card > * {
   min-width: 0;
 }
+/* The card another window sent you to. */
+.card.flash {
+  animation: card-flash 1.6s ease-out;
+}
+@keyframes card-flash {
+  0%,
+  30% {
+    border-color: var(--info);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 22%, transparent);
+  }
+}
 /* An answer to pick: one line cut with an ellipsis, or, with .wraps, the whole text on as many lines
    as it needs. Either way it never grows wider than its card. */
 .btn.option {
@@ -937,6 +948,11 @@ textarea.input {
   -webkit-line-clamp: 3;
   line-clamp: 3;
   overflow: hidden;
+}
+.side-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .steps {
   display: flex;

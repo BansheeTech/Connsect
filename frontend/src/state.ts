@@ -14,6 +14,8 @@ export const state = reactive({
   timelines: {} as Record<string, HubEvent[]>,
   version: {} as Record<string, number>,
   unread: {} as Record<string, number>,
+  // A question or proposal the Inbox scrolls to and marks; `n` makes asking twice for one count.
+  inboxFocus: null as { question?: number; proposal?: number; n: number } | null,
   toast: "",
   toastKind: "error" as "error" | "done",
   sourceUrl: "",
