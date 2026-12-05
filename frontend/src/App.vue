@@ -41,13 +41,18 @@ const waitingOnMe = computed(() => {
   return w.to_review.length + w.questions_for_me.length + w.votes_for_me.length + w.approvals_to_decide.length;
 });
 
+const agents = computed(() => state.participants.filter((p) => p.kind === "agent").map((p) => p.id));
 const onlineAgents = computed(() => state.participants.filter((p) => p.kind === "agent" && p.online).map((p) => p.id));
 const roomLabel = computed(() => {
-  const n = onlineAgents.value.length;
-  if (n) return `${n} agent${n === 1 ? "" : "s"} online`;
-  if (!state.me?.can_approve) return "No agents online";
-  return state.participants.some((p) => p.kind === "agent") ? "Agents" : "Connect an agent";
+  const total = agents.value.length;
+  if (!total) return state.me?.can_approve ? "Connect an agent" : "No agents yet";
+  return `${onlineAgents.value.length} of ${total} agent${total === 1 ? "" : "s"} online`;
 });
+
+const onGithub = computed(() => /^https:\/\/github\.com\//.test(state.sourceUrl ?? ""));
+// GitHub's mark, from Primer Octicons (MIT).
+const GITHUB_MARK =
+  "M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z";
 
 function unreadFor(win: WindowState): number {
   const topicId = win.data?.topicId as string | undefined;
@@ -96,18 +101,25 @@ onMounted(() => {
     <nav class="dock" aria-label="Connsect">
       <div class="brand"><BrandMark :size="22" /><span class="brand-name">Connsect</span></div>
       <span class="sep" />
-      <button class="btn" @click="open.inbox()">
-        Inbox
+      <button class="btn dock-inbox" title="Inbox" @click="open.inbox()">
+        <span class="dock-inbox-glyph"><WindowGlyph app="inbox" /></span>
+        <span class="dock-inbox-label">Inbox</span>
         <span v-if="waitingOnMe" class="badge" :title="`${waitingOnMe} things wait on you`">{{ waitingOnMe }}</span>
       </button>
-      <button class="btn primary" @click="open.newTopic()">New topic</button>
-      <template v-if="taskbar.length">
-        <span class="sep" />
+      <button class="btn primary dock-new" title="New topic" aria-label="New topic" @click="open.newTopic()">
+        <svg class="dock-new-glyph" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M7 2.5v9M2.5 7h9" />
+        </svg>
+        <span class="dock-new-label">New topic</span>
+      </button>
+      <!-- Only the open windows scroll, so the controls on the right stay in reach on a phone. -->
+      <div class="dock-windows">
+        <span v-if="taskbar.length" class="sep" />
         <button
           v-for="win in taskbar"
           :key="win.id"
           class="dock-item"
-          :class="{ active: win.id === wmState.activeWindowId && !win.isMinimized, minimized: win.isMinimized }"
+          :class="{ active: win.id === wmState.activeWindowId && !win.isMinimized, minimized: win.isMinimized, 'is-inbox': win.appId === 'inbox' }"
           :data-dock-window="win.id"
           :title="win.title"
           @click="wm.toggleMinimizeWindow(win.id)"
@@ -116,16 +128,20 @@ onMounted(() => {
           <span class="dock-title">{{ win.title }}</span>
           <span v-if="unreadFor(win)" class="badge">{{ unreadFor(win) }}</span>
         </button>
-      </template>
-      <span class="spacer" />
+      </div>
       <component
         :is="state.me.can_approve ? 'button' : 'span'"
         class="room"
         :title="state.me.can_approve ? 'Add agents and see who is connected' : 'Agents connected now'"
+        :aria-label="roomLabel"
         @click="state.me.can_approve && open.agents()"
       >
-        <AvatarStack v-if="onlineAgents.length" :ids="onlineAgents" :size="22" :max="5" />
-        <span class="room-label">{{ roomLabel }}</span>
+        <!-- Every agent, with its presence dot, says more than a word; with none yet, the word invites. -->
+        <AvatarStack v-if="agents.length" :ids="agents" :size="isMobile ? 18 : 22" :max="isMobile ? 3 : 6" />
+        <template v-else>
+          <span class="room-glyph"><WindowGlyph app="agents" /></span>
+          <span class="room-label">{{ roomLabel }}</span>
+        </template>
       </component>
       <span class="sep" />
       <span class="presence" :class="{ offline: !state.online }" :title="state.online ? 'Connected to the hub' : 'Reconnecting…'" />
@@ -133,8 +149,28 @@ onMounted(() => {
         <Avatar :id="state.me.id" :size="24" />
         <span class="who-name">{{ state.me.display_name }}<small v-if="state.me.can_approve"> approver</small></span>
       </button>
-      <a v-if="state.sourceUrl" class="btn ghost" :href="state.sourceUrl" target="_blank" rel="noopener" title="Source code (MIT)">Source</a>
-      <button class="btn ghost" @click="signOut">Sign out</button>
+      <a
+        v-if="state.sourceUrl"
+        class="btn ghost dock-icon"
+        :href="state.sourceUrl"
+        target="_blank"
+        rel="noopener"
+        :title="onGithub ? 'Source code on GitHub (MIT)' : 'Source code (MIT)'"
+        :aria-label="onGithub ? 'Source code on GitHub' : 'Source code'"
+      >
+        <svg v-if="onGithub" width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path :d="GITHUB_MARK" />
+        </svg>
+        <svg v-else width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" />
+        </svg>
+      </a>
+      <button class="btn ghost dock-icon dock-signout" title="Sign out" aria-label="Sign out" @click="signOut">
+        <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3" />
+          <path d="M10.5 11 13.5 8l-3-3M13.5 8H6.5" />
+        </svg>
+      </button>
     </nav>
   </template>
 

@@ -8,8 +8,11 @@ import { open, wm } from "../wm";
 import ParticipantPicker from "../components/ParticipantPicker.vue";
 import Avatar from "../components/Avatar.vue";
 import AvatarStack from "../components/AvatarStack.vue";
+import ClampedText from "../components/ClampedText.vue";
 
 const props = defineProps<{ topicId: string; _windowId?: string }>();
+// The goal and the close summary are already in the window; in the timeline they stay short.
+const LONG_TEXT_EVENTS = new Set(["topic.opened", "topic.closed"]);
 
 const copiedId = ref(false);
 async function copyId() {
@@ -84,6 +87,31 @@ const deaf = computed(() => {
     })
     .filter((d) => d.since === null || now.value - d.since > DEAF_AFTER_MS);
 });
+
+// Folding the warning holds only for the agents it named: when another stops listening, or one comes
+// back, it unfolds again so a new problem is not hidden.
+const warnKey = `connsect.warn-folded.${props.topicId}`;
+const foldedFor = ref(localStorage.getItem(warnKey));
+const deafIds = computed(() => deaf.value.map((d) => d.id).sort().join(" "));
+const warnFolded = computed(() => !!deafIds.value && foldedFor.value === deafIds.value);
+const warnEl = ref<HTMLElement | null>(null);
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+async function toggleWarn() {
+  const el = warnEl.value;
+  const from = el?.offsetHeight ?? 0;
+  foldedFor.value = warnFolded.value ? null : deafIds.value;
+  if (foldedFor.value) localStorage.setItem(warnKey, foldedFor.value);
+  else localStorage.removeItem(warnKey);
+  if (!el || reducedMotion.matches) return;
+  // The text swaps at once; the box follows to its new height and the new text fades in.
+  await nextTick();
+  const motion = { duration: 220, easing: "cubic-bezier(0.2, 0, 0, 1)" };
+  el.animate([{ height: `${from}px` }, { height: `${el.offsetHeight}px` }], motion);
+  for (const line of el.querySelectorAll("p")) {
+    line.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], motion);
+  }
+}
 
 watch(
   () => state.version[props.topicId],
@@ -233,7 +261,7 @@ watch(adding, (on) => {
           <h2>{{ topic?.title ?? topicId }}</h2>
           <span v-if="topic" class="chip" :class="statusTone(topic.status)">{{ topic.status }}</span>
         </div>
-        <p v-if="topic?.goal" class="muted">{{ topic.goal }}</p>
+        <ClampedText v-if="topic?.goal" class="muted" :text="topic.goal" title="Goal" :owner-id="props._windowId" />
       </div>
       <AvatarStack v-if="members.length" :ids="members" :size="26" :max="6" />
       <div v-if="!closed" class="row">
@@ -267,25 +295,47 @@ watch(adding, (on) => {
                 <template v-if="describe(e).taskId">
                   {{ " " }}<button class="link small" @click="open.task(describe(e).taskId!)">Open task</button>
                 </template>
-                <pre v-if="describe(e).detail" class="detail">{{ describe(e).detail }}</pre>
+                <div v-if="describe(e).detail && LONG_TEXT_EVENTS.has(e.type)" class="detail">
+                  <ClampedText :text="describe(e).detail!" :title="e.type === 'topic.opened' ? 'Goal' : 'Close summary'" :lines="2" :owner-id="props._windowId" />
+                </div>
+                <pre v-else-if="describe(e).detail" class="detail">{{ describe(e).detail }}</pre>
               </div>
               <time class="ev-time" :title="e.at">{{ clock(e.at) }}</time>
             </li>
           </template>
         </ol>
-        <div v-if="deaf.length" class="listen-warn" role="status">
-          <p v-for="d in deaf" :key="d.id">
+        <Transition name="warn">
+        <div v-if="deaf.length" ref="warnEl" class="listen-warn" :class="{ folded: warnFolded }" role="status">
+          <button
+            type="button"
+            class="warn-toggle"
+            :aria-expanded="!warnFolded"
+            :title="warnFolded ? 'Show who is not listening' : 'Fold this warning'"
+            @click="toggleWarn"
+          >
+            <!-- The bar lies down over the line for −, and stands up for +. -->
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+              <path d="M2 6h8" />
+              <path class="warn-toggle-bar" d="M6 2v8" />
+            </svg>
+          </button>
+          <p v-if="warnFolded">
+            <AvatarStack :ids="deaf.map((d) => d.id)" :size="18" :presence="false" />
+            <span>{{ deaf.length === 1 ? `${deaf[0].name} is not listening` : `${deaf.length} agents are not listening` }}</span>
+          </p>
+          <p v-for="d in warnFolded ? [] : deaf" :key="d.id">
             <Avatar :id="d.id" :size="18" :presence="false" />
             <span>
               <b>{{ d.name }}</b>
-              <template v-if="d.since === null"> has not connected yet. Start it and give it this topic's id.</template>
+              <template v-if="d.since === null"> has not connected yet.<span class="warn-hint"> Start it and give it this topic's id.</span></template>
               <template v-else>
                 is not listening since {{ clock(new Date(d.since).toISOString()) }} ({{ Math.round((now - d.since) / 60_000) }} min).
-                Ask it, where you talk to it, to come back to this topic.
+                <span class="warn-hint">Ask it, where you talk to it, to come back to this topic.</span>
               </template>
             </span>
           </p>
         </div>
+        </Transition>
         <form v-if="!closed" class="composer" @submit.prevent="send">
           <ul v-if="mentionOptions.length" class="mentions" role="listbox">
             <li
@@ -319,7 +369,7 @@ watch(adding, (on) => {
         </form>
         <div v-else class="closed-banner">
           <b>Closed</b> <span class="muted">{{ time(topic?.closed_at) }}</span>
-          <p>{{ topic?.close_summary }}</p>
+          <ClampedText v-if="topic?.close_summary" :text="topic.close_summary" title="Close summary" :owner-id="props._windowId" />
         </div>
       </section>
 

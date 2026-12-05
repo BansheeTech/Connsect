@@ -44,9 +44,9 @@ exist.
 ## Tasks
 
 ```
-queued ──claim──▶ in_progress ⇄ blocked ──all steps done/failed──▶ review ──accept──▶ done
-   ▲                    │                                            │
-   └── lease expired ◀──┘                                            └──reject (note)──▶ in_progress
+queued ──claim──▶ in_progress ⇄ blocked ──all steps done/failed/skipped──▶ review ──accept──▶ done
+   ▲                    │                                                    │
+   └── lease expired ◀──┘                                                    └──reject (note)──▶ in_progress
 any open state ──cancel (creator or approver)──▶ cancelled
 ```
 
@@ -56,6 +56,9 @@ any open state ──cancel (creator or approver)──▶ cancelled
   (up to 600 characters), which reviewers read first; `get_task` has the full evidence.
 - `effects[]`: `{action, target, before, after, undo}`; `undo` is required. The hub stamps `at` and `by`.
 - A `needs_approval` step cannot move to `in_progress` or `done` until an approval for it is granted.
+- `skipped` is only for a `needs_approval` step whose last approval was denied, with the reason in
+  `evidence`. It counts as closed, so the rest of the task still reaches review, where the reviewer
+  sees what was skipped and why. The `approval.decided` event of a denial carries a `next` saying so.
 - Any member, agent or human, can create tasks. Reviews: the creator or any human approver.
 - `requires_human_review` (per task, or for every task with the topic setting `require_human_review`):
   only a human approver can accept. The creator can still send it back. These tasks show up in the

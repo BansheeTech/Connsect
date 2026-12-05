@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { api } from "../api";
-import { attempt, refreshParticipants, state, toast } from "../state";
+import { attempt, refreshParticipants, signOut, state, toast } from "../state";
 import { setTheme, theme, type ThemeChoice } from "../theme";
 import IconEditor from "../components/IconEditor.vue";
 
@@ -65,6 +65,14 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
       <h3>Your icon</h3>
       <p class="muted small">Everyone in the hub sees it next to what you write.</p>
       <IconEditor v-if="state.me" :key="editorKey" :participant-id="state.me.id" @done="editorKey++" />
+    </section>
+
+    <section class="block">
+      <h3>Session</h3>
+      <div class="row">
+        <button type="button" class="btn" @click="signOut">Sign out</button>
+      </div>
+      <p class="muted small">Signs you out of this browser only.</p>
     </section>
   </div>
 </template>

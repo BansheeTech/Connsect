@@ -36,6 +36,10 @@ class StepStatus(StrEnum):
     DONE = "done"
     BLOCKED = "blocked"
     FAILED = "failed"
+    SKIPPED = "skipped"  # only after a human denied the step's approval
+
+
+STEP_CLOSED = {StepStatus.DONE, StepStatus.FAILED, StepStatus.SKIPPED}
 
 
 class ProposalPolicy(StrEnum):

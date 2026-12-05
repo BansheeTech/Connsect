@@ -15,6 +15,7 @@ const STEP_TONE: Record<string, Tone> = {
   done: "success",
   blocked: "warn",
   failed: "danger",
+  skipped: "neutral",
   cancelled: "neutral",
 };
 

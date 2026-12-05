@@ -145,6 +145,35 @@ def test_steps_needing_approval_wait_for_a_human(hub: Hub, people):
     assert done["status"] == "review"
 
 
+def test_a_step_whose_approval_was_denied_can_be_skipped(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(claude, "cron", "Crons", members=["hermes"])
+    task = hub.create_task(claude, "cron", "Tidy the crons", steps("list them", "pause the nightly job",
+                                                                   "write it down", approval=[2]), assignee="hermes")
+    hub.claim_task(hermes, task["id"])
+    hub.report_progress(hermes, task["id"], [{"id": 1, "status": "done", "evidence": "4 crons listed"}])
+    # Neither a step without approval nor one still waiting for a decision can be skipped.
+    with pytest.raises(Forbidden, match="cannot be skipped"):
+        hub.report_progress(hermes, task["id"], [{"id": 3, "status": "skipped", "evidence": "not needed"}])
+    req = hub.request_approval(hermes, task["id"], 2, "pause the nightly job")
+    with pytest.raises(Forbidden, match="cannot be skipped"):
+        hub.report_progress(hermes, task["id"], [{"id": 2, "status": "skipped", "evidence": "not needed"}])
+
+    hub.decide_approval(owner, req["approval_id"], False, "keep it running")
+    denied = next(e for e in hub.fetch_events(hermes, "cron") if e["type"] == "approval.decided")
+    assert "skipped" in denied["data"]["next"]
+    with pytest.raises(Forbidden, match="needs a human approval"):
+        hub.report_progress(hermes, task["id"], [{"id": 2, "status": "done", "evidence": "paused"}])
+    with pytest.raises(HubError, match="reason"):
+        hub.report_progress(hermes, task["id"], [{"id": 2, "status": "skipped"}])
+    result = hub.report_progress(hermes, task["id"], [
+        {"id": 2, "status": "skipped", "evidence": "approval denied: keep it running"},
+        {"id": 3, "status": "done", "evidence": "crons.md updated"},
+    ], summary="Listed and documented the crons; the nightly job stays, as asked.")
+    assert result["status"] == "review"
+    assert [s["status"] for s in result["steps"]] == ["done", "skipped", "done"]
+
+
 def test_one_open_question_with_closed_options(hub: Hub, people):
     claude, hermes, _, _ = people
     hub.open_topic(claude, "tp", "T", members=["hermes"])

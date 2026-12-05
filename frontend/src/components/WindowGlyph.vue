@@ -29,6 +29,11 @@ defineProps<{ app: string; size?: number }>();
       <rect x="2.5" y="7" width="11" height="6.5" rx="1" />
       <path d="M5.5 7V2.5h5V7M7 4.8l.9.9L9.5 4" />
     </template>
+    <template v-else-if="app === '__pwm_dialog'">
+      <!-- Prism's own id for dialogs; ours show a text to read. -->
+      <path d="M4 2.5h5.5L12 5v8.5H4Z" />
+      <path d="M6 7.5h4M6 10h4" />
+    </template>
     <template v-else-if="app === 'close-topic'">
       <circle cx="8" cy="8" r="5.5" />
       <path d="m5.8 8.1 1.5 1.5 3-3" />

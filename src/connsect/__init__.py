@@ -1,3 +1,3 @@
-__version__ = "0.1.22"
+__version__ = "0.1.24"
 
 DEFAULT_SOURCE_URL = "https://github.com/BansheeTech/Connsect"

@@ -21,6 +21,7 @@ from . import store
 from .models import (
     OPEN_TASK_STATUSES,
     SLUG,
+    STEP_CLOSED,
     Kind,
     ProposalPolicy,
     StepSpec,
@@ -895,8 +896,15 @@ class Hub:
                 step = by_id[u.id]
                 if step["needs_approval"] and not step["approved"] and u.status in (StepStatus.IN_PROGRESS, StepStatus.DONE):
                     raise Forbidden(f"step {u.id} needs a human approval before it runs; call request_approval")
+                if u.status == StepStatus.SKIPPED and not self._approval_denied(task_id, step):
+                    raise Forbidden(
+                        f"step {u.id} cannot be skipped: only a step whose approval a human denied can be. "
+                        "If you think it is not needed, say so to the task's creator."
+                    )
                 if u.status in (StepStatus.DONE, StepStatus.BLOCKED, StepStatus.FAILED) and not u.evidence.strip():
                     raise HubError(f"step {u.id}: a {u.status.value} step needs evidence")
+                if u.status == StepStatus.SKIPPED and not u.evidence.strip():
+                    raise HubError(f"step {u.id}: a skipped step needs the reason in `evidence`")
             for u in updates_:
                 step = by_id[u.id]
                 step["status"] = u.status.value
@@ -908,7 +916,7 @@ class Hub:
                     self._emit(row["topic_id"], "effect.recorded", p.id,
                                {"task_id": task_id, "step_id": u.id} | record, audience=[row["created_by"]])
             statuses = [s["status"] for s in steps]
-            if all(s in (StepStatus.DONE, StepStatus.FAILED) for s in statuses):
+            if all(s in STEP_CLOSED for s in statuses):
                 status = TaskStatus.REVIEW
             elif any(s == StepStatus.BLOCKED for s in statuses):
                 status = TaskStatus.BLOCKED
@@ -1039,6 +1047,16 @@ class Hub:
                        audience=[row["asked_by"]])
         return {"question_id": question_id, "answer": answer}
 
+    def _approval_denied(self, task_id: int, step: dict[str, Any]) -> bool:
+        """Whether the last decision on this step's approval was a denial: the one case a step may be skipped."""
+        if not step["needs_approval"] or step["approved"]:
+            return False
+        last = self.db.execute(
+            "SELECT status FROM approvals WHERE task_id = ? AND step_id = ? ORDER BY id DESC LIMIT 1",
+            (task_id, step["id"]),
+        ).fetchone()
+        return last is not None and last["status"] == "denied"
+
     def request_approval(self, p: Participant, task_id: int, step_id: int, reason: str) -> dict[str, Any]:
         if not reason.strip():
             raise HubError("say what will be done and why it needs approval")
@@ -1094,10 +1112,14 @@ class Hub:
                     if s["id"] == row["step_id"]:
                         s["approved"] = True
                 self.db.execute("UPDATE tasks SET steps = ? WHERE id = ?", (store.dumps(steps), task["id"]))
-            self._emit(row["topic_id"], "approval.decided", p.id, {
-                "approval_id": approval_id, "task_id": row["task_id"], "step_id": row["step_id"],
-                "status": status, "note": note.strip(),
-            }, audience=[row["requested_by"], task["created_by"]])
+            payload = {"approval_id": approval_id, "task_id": row["task_id"], "step_id": row["step_id"],
+                       "status": status, "note": note.strip()}
+            if not approve:
+                payload["next"] = (f"Do not run step {row['step_id']}. If the task can do without it, report it as "
+                                   "`skipped` with the reason, so the rest goes to review; otherwise ask the task's "
+                                   "creator how to go on.")
+            self._emit(row["topic_id"], "approval.decided", p.id, payload,
+                       audience=[row["requested_by"], task["created_by"]])
         return {"approval_id": approval_id, "status": status}
 
     def propose(

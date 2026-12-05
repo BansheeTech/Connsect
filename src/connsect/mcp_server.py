@@ -215,8 +215,9 @@ def build_mcp(hub: Hub) -> MCPServer:
             "what you found. The full evidence stays in the steps."))] = "",
     ) -> dict[str, Any]:
         """Report on steps of a task you claimed. Done, blocked and failed steps need evidence; real-world
-        changes go in `effects` with how to undo them. When every step is done or failed, the task goes to
-        its creator for review, with your `summary`."""
+        changes go in `effects` with how to undo them. A step whose approval a human denied can be reported
+        as skipped, with the reason as evidence. When every step is done, failed or skipped, the task goes
+        to its creator for review, with your `summary`."""
         p = me(ctx)
         return run(hub.report_progress, p, task_id, steps, note, summary) | stay(p, POSTED_NEXT)
 

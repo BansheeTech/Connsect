@@ -69,7 +69,7 @@ export interface Step {
   verify: string;
   needs_approval: boolean;
   approved: boolean;
-  status: "pending" | "in_progress" | "done" | "blocked" | "failed" | "cancelled";
+  status: "pending" | "in_progress" | "done" | "blocked" | "failed" | "skipped" | "cancelled";
   evidence: string;
   effects: Effect[];
 }
