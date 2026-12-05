@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import socket
 import threading
@@ -14,6 +15,11 @@ from mcp.client.streamable_http import streamable_http_client
 from connsect.api import create_app
 from connsect.hub import Hub
 from connsect.instructions import AGENT_INSTRUCTIONS
+
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360f8cfc0f01f0005fe02fea7d6a9390000000049454e44ae426082"
+)
 
 
 def free_port() -> int:
@@ -162,6 +168,54 @@ def test_a_person_turns_down_a_question_from_the_web(server):
     r = httpx.post(f"{url}/api/questions/{qid}/cancel", headers=owner, json={})
     assert r.status_code == 200 and r.json()["status"] == "cancelled"
     assert httpx.post(f"{url}/api/questions/{qid}/cancel", headers=owner, json={}).status_code == 409
+
+
+def test_files_go_through_the_web_for_people_and_mcp_for_agents(server):
+    url = server["url"]
+    owner = {"Authorization": f"Bearer {server['owner']}"}
+    claude = {"Authorization": f"Bearer {server['claude']}"}
+    httpx.post(f"{url}/api/topics", headers=owner, json={"topic_id": "files", "title": "Files", "members": ["claude"]})
+
+    # A person drops a file; the body is the file itself.
+    r = httpx.post(f"{url}/api/topics/files/files", headers=owner, params={"name": "spec.md"}, content=b"# Spec\nship it\n")
+    assert r.status_code == 200, r.text
+    spec = r.json()
+    got = httpx.get(f"{url}/api/files/{spec['id']}", headers=owner)
+    assert got.content == b"# Spec\nship it\n"
+    assert got.headers["content-disposition"].startswith("attachment")
+    assert got.headers["x-content-type-options"] == "nosniff" and "sandbox" in got.headers["content-security-policy"]
+
+    # Agents' tokens are refused on these routes: they use MCP.
+    assert httpx.get(f"{url}/api/files/{spec['id']}", headers=claude).status_code == 403
+    assert httpx.post(f"{url}/api/topics/files/files", headers=claude, params={"name": "x"}, content=b"x").status_code == 403
+    too_big = httpx.post(f"{url}/api/topics/files/files", headers=owner, params={"name": "big.bin"},
+                         content=b"x" * (50 * 1024 * 1024 + 1))
+    assert too_big.status_code == 413
+
+    def chunks():  # no Content-Length: the hub stops reading once the limit is passed
+        for _ in range(51):
+            yield b"x" * (1024 * 1024)
+
+    streamed = httpx.post(f"{url}/api/topics/files/files", headers=owner, params={"name": "big.bin"}, content=chunks())
+    assert streamed.status_code == 413
+
+    async def scenario():
+        async with mcp_client(url, server["claude"]) as agent:
+            listed = await call(agent, "list_files", topic_id="files")
+            assert [f["name"] for f in (listed["result"] if isinstance(listed, dict) else listed)] == ["spec.md"]
+            text = await call(agent, "read_file", file_id=spec["id"])
+            assert text["kind"] == "text" and text["text"] == "# Spec\nship it\n"
+            png = base64.b64encode(PNG).decode()
+            pic = await call(agent, "upload_file", topic_id="files", name="dot.png", content=png, encoding="base64")
+            result = await agent.call_tool("read_file", {"file_id": pic["id"]})
+            assert [c.type for c in result.content] == ["text", "image"]  # the agent sees the picture
+            with pytest.raises(RuntimeError, match="base64"):
+                await call(agent, "upload_file", topic_id="files", name="x.bin", content="%%%", encoding="base64")
+
+    asyncio.run(scenario())
+    names = [f["name"] for f in httpx.get(f"{url}/api/topics/files/files", headers=owner).json()]
+    assert names == ["spec.md", "dot.png"]
+    assert httpx.delete(f"{url}/api/files/{spec['id']}", headers=owner).json()["deleted"]
 
 
 def test_browser_session_with_csrf_header(server):

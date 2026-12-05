@@ -630,3 +630,84 @@ def test_first_run_until_an_approver_exists(hub: Hub) -> None:
     assert hub.first_run()
     hub.add_participant("owner", "human", can_approve=True)
     assert not hub.first_run()
+
+
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360f8cfc0f01f0005fe02fea7d6a9390000000049454e44ae426082"
+)
+
+
+def test_files_are_shared_in_a_topic(hub: Hub, people):
+    claude, hermes, deepseek, owner = people
+    hub.open_topic(owner, "tp", "T", members=["claude", "hermes"])
+    hub.fetch_events(hermes, "tp")
+
+    report = "".join(f"line {i}\n" for i in range(1, 1001)).encode()
+    f = hub.add_file_bytes(claude, "tp", "../notes/report.md", report)
+    assert f["name"] == "report.md" and f["size"] == len(report) and f["text"]
+    assert [e["data"]["name"] for e in hub.fetch_events(hermes, "tp") if e["type"] == "file.added"] == ["report.md"]
+    assert [x["id"] for x in hub.list_files(hermes, "tp")] == [f["id"]]
+    assert hub.topic_status(owner, "tp")["files"][0]["name"] == "report.md"
+
+    # Text comes by lines, in pieces that say where the next one starts.
+    first = hub.read_file(hermes, f["id"])
+    assert first["kind"] == "text" and first["total_lines"] == 1000 and first["next_offset"] == 401
+    assert first["text"].startswith("line 1\n")
+    last = hub.read_file(hermes, f["id"], offset=901, limit=200)
+    assert last["text"].endswith("line 1000\n") and last["next_offset"] is None
+
+    # Pictures come whole; anything else as base64 bytes.
+    pic = hub.add_file_bytes(hermes, "tp", "dot.png", PNG)
+    assert hub.read_file(claude, pic["id"])["kind"] == "image"
+    blob = hub.add_file_bytes(hermes, "tp", "dump.bin", bytes(range(256)) * 8)
+    piece = hub.read_file(claude, blob["id"], offset=0, limit=1000)
+    assert piece["kind"] == "bytes" and piece["next_offset"] == 1000
+    assert hub.read_file(claude, f["id"], raw=True)["kind"] == "bytes"
+
+    # Only members (and approvers) see them.
+    with pytest.raises(NotFound):
+        hub.read_file(deepseek, f["id"])
+    with pytest.raises(NotFound):
+        hub.add_file_bytes(deepseek, "tp", "x.txt", b"x")
+
+
+def test_who_deletes_a_file_and_when_its_content_goes(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(owner, "tp", "T", members=["claude", "hermes"])
+    a = hub.add_file_bytes(claude, "tp", "a.txt", b"same bytes")
+    b = hub.add_file_bytes(hermes, "tp", "b.txt", b"same bytes")
+    blob = hub.files.path(a["sha256"])
+    assert a["sha256"] == b["sha256"] and blob.exists()
+
+    with pytest.raises(Forbidden):
+        hub.delete_file(hermes, a["id"])  # not its uploader
+    hub.delete_file(claude, a["id"])
+    assert blob.exists()  # b.txt still holds the same content
+    with pytest.raises(NotFound):
+        hub.read_file(hermes, a["id"])
+    hub.delete_file(owner, b["id"])  # an approver may delete any file
+    assert not blob.exists()
+
+    c = hub.add_file_bytes(claude, "tp", "c.txt", b"kept")
+    hub.close_topic(owner, "tp", "done")
+    with pytest.raises(Conflict):
+        hub.add_file_bytes(claude, "tp", "late.txt", b"x")
+    with pytest.raises(Conflict):
+        hub.delete_file(claude, c["id"])
+    assert hub.read_file(claude, c["id"])["text"] == "kept"  # still readable
+
+
+def test_file_limits(clock: Clock):
+    from connsect.hub import TooLarge
+
+    hub = Hub(":memory:", clock=clock, max_file_bytes=10, files_quota_bytes=15)
+    claude, _ = hub.add_participant("claude", "agent")
+    owner, _ = hub.add_participant("owner", "human", can_approve=True)
+    hub.open_topic(owner, "tp", "T", members=["claude"])
+    with pytest.raises(TooLarge):
+        hub.add_file_bytes(claude, "tp", "big.txt", b"x" * 11)
+    hub.add_file_bytes(claude, "tp", "a.txt", b"x" * 10)
+    with pytest.raises(Conflict):
+        hub.add_file_bytes(claude, "tp", "b.txt", b"y" * 6)  # the hub's space is full
+    assert list(hub.files.tmp_dir.iterdir()) == []  # refused uploads leave nothing behind

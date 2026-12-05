@@ -16,19 +16,21 @@ DEFAULT_DB = os.environ.get("CONNSECT_DB", "connsect.db")
 DEFAULT_URL = os.environ.get("CONNSECT_URL", "http://127.0.0.1:8765")
 
 
-def _hub(db: str) -> Any:
+def _hub(db: str, **limits: Any) -> Any:
     from .hub import Hub
 
-    return Hub(db)
+    return Hub(db, **limits)
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from .api import create_app
+    from .files import MB
 
     allowed = [h for h in (args.allowed_host or []) if h]
-    app = create_app(_hub(args.db), host=args.host, allowed_hosts=allowed or None)
+    hub = _hub(args.db, max_file_bytes=args.max_file_mb * MB, files_quota_bytes=args.files_quota_mb * MB)
+    app = create_app(hub, host=args.host, allowed_hosts=allowed or None)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0
 
@@ -107,6 +109,10 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=int(os.environ.get("CONNSECT_PORT", "8765")))
     serve.add_argument("--allowed-host", action="append", default=os.environ.get("CONNSECT_ALLOWED_HOSTS", "").split(","),
                        help="Host header accepted on /mcp when serving beyond localhost, e.g. 'pi.lan:8765'. Repeatable.")
+    serve.add_argument("--max-file-mb", type=int, default=int(os.environ.get("CONNSECT_MAX_FILE_MB", "50")),
+                       help="largest file a topic accepts, in MB (default 50)")
+    serve.add_argument("--files-quota-mb", type=int, default=int(os.environ.get("CONNSECT_FILES_QUOTA_MB", "1024")),
+                       help="space for all the hub's files, in MB (default 1024)")
     serve.set_defaults(func=cmd_serve)
 
     part = sub.add_parser("participant", help="manage participants").add_subparsers(dest="action", required=True)

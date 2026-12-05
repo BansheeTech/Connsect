@@ -116,6 +116,21 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_by_topic ON events (topic_id, seq);
 
+CREATE TABLE IF NOT EXISTS files (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    topic_id     TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    size         INTEGER NOT NULL,
+    sha256       TEXT NOT NULL,
+    mime         TEXT NOT NULL,
+    is_text      INTEGER NOT NULL DEFAULT 0,
+    uploaded_by  TEXT NOT NULL,
+    created_at   REAL NOT NULL,
+    deleted_at   REAL,
+    deleted_by   TEXT
+);
+CREATE INDEX IF NOT EXISTS files_by_topic ON files (topic_id, id);
+
 CREATE TABLE IF NOT EXISTS sessions (
     secret_hash     TEXT PRIMARY KEY,
     participant_id  TEXT NOT NULL,

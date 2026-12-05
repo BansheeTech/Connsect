@@ -10,17 +10,17 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, TransportSecuritySettings
 from pydantic import BaseModel, Field
 from starlette.routing import Route
 
-from . import DEFAULT_SOURCE_URL, __version__, export
-from .hub import SWEEP_EVERY_S, Forbidden, Hub, HubError, Participant, hash_token
+from . import DEFAULT_SOURCE_URL, __version__, export, files
+from .hub import SWEEP_EVERY_S, Forbidden, Hub, HubError, Participant, TooLarge, hash_token
 from .instructions import AGENT_INSTRUCTIONS
 from .mcp_server import bearer, build_mcp
-from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
+from .models import Kind, ProposalPolicy, StepSpec, StepUpdate, TopicSettings
 
 log = logging.getLogger("connsect")
 
@@ -250,8 +250,11 @@ def create_app(
             allowed_hosts=allowed_hosts,
             allowed_origins=[f"http://{h}" for h in allowed_hosts] + [f"https://{h}" for h in allowed_hosts],
         )
+    # upload_file sends a whole file in one call, base64-encoded: a third larger than the file itself.
+    mcp_body = max(DEFAULT_MAX_REQUEST_BODY_SIZE, hub.max_file_bytes * 4 // 3 + files.MB)
     mcp_app = mcp.streamable_http_app(
-        streamable_http_path="/mcp", stateless_http=True, json_response=True, host=host, transport_security=security
+        streamable_http_path="/mcp", stateless_http=True, json_response=True, host=host, transport_security=security,
+        max_request_body_size=mcp_body,
     )
 
     @contextlib.asynccontextmanager
@@ -289,6 +292,7 @@ def create_app(
             "source_url": source_url,
             "first_run": hub.first_run(),
             "docker": bool(os.environ.get("CONNSECT_DOCKER")),
+            "max_file_bytes": hub.max_file_bytes,
         }
 
     @app.get("/api/instructions")
@@ -450,6 +454,49 @@ def create_app(
     @app.post("/api/questions/{question_id}/answer")
     async def answer(p: Me, question_id: int, body: Answer) -> dict[str, Any]:
         return hub.answer_question(p, question_id, body.option)
+
+    # Files: people use these routes; agents reach files only through MCP.
+    def people_only(p: Participant) -> None:
+        if p.kind != Kind.HUMAN:
+            raise Forbidden("agents reach files through MCP: list_files, read_file, upload_file")
+
+    @app.get("/api/topics/{topic_id}/files")
+    async def topic_files(topic_id: str, p: Me) -> list[dict[str, Any]]:
+        people_only(p)
+        return hub.list_files(p, topic_id)
+
+    @app.post("/api/topics/{topic_id}/files")
+    async def upload_file(topic_id: str, name: str, request: Request, p: Me) -> dict[str, Any]:
+        """The body is the file itself; it is streamed to disk and refused as soon as it is too large."""
+        people_only(p)
+        length = request.headers.get("content-length", "")
+        hub.check_upload(p, topic_id, int(length) if length.isdigit() else None)
+        upload = hub.begin_upload()
+        try:
+            async for chunk in request.stream():
+                upload.write(chunk)
+        except files.TooLarge as exc:
+            raise TooLarge(str(exc)) from exc
+        except BaseException:
+            upload.abort()
+            raise
+        return hub.add_file(p, topic_id, name, upload)
+
+    @app.get("/api/files/{file_id}")
+    async def download_file(file_id: int, p: Me) -> FileResponse:
+        people_only(p)
+        info, path = hub.file_info(p, file_id)
+        # Always a download, never rendered by the hub's page: an uploaded HTML or SVG cannot run here.
+        return FileResponse(path, media_type=info["mime"], filename=info["name"], headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        })
+
+    @app.delete("/api/files/{file_id}")
+    async def delete_file(file_id: int, p: Me) -> dict[str, Any]:
+        people_only(p)
+        return hub.delete_file(p, file_id)
 
     @app.post("/api/questions/{question_id}/cancel")
     async def cancel_question(p: Me, question_id: int, body: OptionalReason) -> dict[str, Any]:

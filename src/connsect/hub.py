@@ -5,9 +5,11 @@ and MCP tools from worker threads, so every statement holds the hub's lock (see 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import re
 import secrets
+import tempfile
 import threading
 import time
 from collections import Counter
@@ -15,9 +17,10 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
-from . import store
+from . import files, store
 from .models import (
     OPEN_TASK_STATUSES,
     SLUG,
@@ -41,6 +44,13 @@ LISTEN_GRACE_S = 60.0  # between two waits an agent still counts as listening
 SUMMARY_MAX = 600
 EVIDENCE_PREVIEW = 160
 ICON_COLORS = 10  # must match HUES in frontend/src/identity.ts
+# What read_file returns at most per call, so a file never floods an agent's context.
+READ_LINES = 400
+READ_LINES_MAX = 2000
+READ_CHARS_MAX = 100_000
+READ_BYTES = 256 * 1024
+READ_BYTES_MAX = 1024 * 1024
+READ_IMAGE_MAX = 4 * 1024 * 1024
 
 
 class HubError(Exception):
@@ -57,6 +67,10 @@ class Forbidden(HubError):
 
 class Conflict(HubError):
     status = 409
+
+
+class TooLarge(HubError):
+    status = 413
 
 
 def iso(ts: float | None) -> str | None:
@@ -147,10 +161,28 @@ class Participant:
 
 
 class Hub:
-    def __init__(self, db_path: str = ":memory:", clock: Callable[[], float] = time.time):
+    def __init__(
+        self,
+        db_path: str = ":memory:",
+        clock: Callable[[], float] = time.time,
+        *,
+        files_dir: str | None = None,
+        max_file_bytes: int = files.DEFAULT_MAX_FILE_BYTES,
+        files_quota_bytes: int = files.DEFAULT_QUOTA_BYTES,
+    ):
         self._lock = threading.RLock()
         self.db = store.SerialConnection(store.connect(db_path), self._lock)
         self.clock = clock
+        # Shared files sit next to the database (connsect.db -> connsect-files/), in the same volume.
+        if files_dir is None:
+            if db_path == ":memory:":
+                files_dir = tempfile.mkdtemp(prefix="connsect-files-")
+            else:
+                db = Path(db_path).resolve()
+                files_dir = str(db.with_name(f"{db.stem}-files"))
+        self.files = files.FileStore(files_dir)
+        self.max_file_bytes = max_file_bytes
+        self.files_quota_bytes = files_quota_bytes
         self._depth = 0
         self._new_events: list[dict[str, Any]] = []
         # Each wait's signal with the loop it waits on: events also come from MCP tools, which run in
@@ -1068,6 +1100,141 @@ class Hub:
                        audience=[who for who in (row["asked_by"], row["asked_to"]) if who != p.id])
         return {"question_id": question_id, "status": "cancelled"}
 
+    # Files shared in a topic. They are only for passing files around (a spec, a log, a report, a
+    # picture); talking happens in notes, questions and tasks.
+
+    @staticmethod
+    def _file_view(r: Any) -> dict[str, Any]:
+        return {"id": r["id"], "topic": r["topic_id"], "name": r["name"], "size": r["size"], "mime": r["mime"],
+                "text": bool(r["is_text"]), "sha256": r["sha256"], "uploaded_by": r["uploaded_by"],
+                "uploaded_at": iso(r["created_at"])}
+
+    def _topic_files(self, topic_id: str) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            "SELECT * FROM files WHERE topic_id = ? AND deleted_at IS NULL ORDER BY id", (topic_id,)
+        ).fetchall()
+        return [self._file_view(r) for r in rows]
+
+    def _file_row(self, p: Participant, file_id: int) -> Any:
+        row = self.db.execute("SELECT * FROM files WHERE id = ? AND deleted_at IS NULL", (file_id,)).fetchone()
+        if row is None:
+            raise NotFound(f"no file {file_id}")
+        self._topic(p, row["topic_id"])
+        return row
+
+    def _files_used(self) -> int:
+        return self.db.execute("SELECT COALESCE(SUM(size), 0) AS used FROM files WHERE deleted_at IS NULL").fetchone()["used"]
+
+    def check_upload(self, p: Participant, topic_id: str, size: int | None = None) -> None:
+        """Fails early, before any byte is stored, when the upload cannot be accepted."""
+        self._writable_topic(p, topic_id)
+        if size is not None:
+            if size > self.max_file_bytes:
+                raise TooLarge(f"files are limited to {self.max_file_bytes // files.MB} MB")
+            if self._files_used() + size > self.files_quota_bytes:
+                raise Conflict(f"the hub's space for files ({self.files_quota_bytes // files.MB} MB) is full")
+
+    def begin_upload(self) -> files.Upload:
+        return self.files.begin(self.max_file_bytes)
+
+    def add_file(self, p: Participant, topic_id: str, name: str, upload: files.Upload) -> dict[str, Any]:
+        """Keeps a finished upload in the topic and tells its members."""
+        sha = upload.finish()
+        try:
+            with self._tx():
+                topic = self._writable_topic(p, topic_id)
+                if self._files_used() + upload.size > self.files_quota_bytes:
+                    raise Conflict(f"the hub's space for files ({self.files_quota_bytes // files.MB} MB) is full")
+                self._count_message(p, topic)
+                clean = files.clean_name(name)
+                mime = files.guess_type(clean, upload.head)
+                cur = self.db.execute(
+                    "INSERT INTO files (topic_id, name, size, sha256, mime, is_text, uploaded_by, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (topic_id, clean, upload.size, sha, mime, int(files.looks_like_text(upload.head)), p.id, self.clock()),
+                )
+                self.files.keep(upload, sha)
+                file_id = cur.lastrowid
+                self._emit(topic_id, "file.added", p.id,
+                           {"file_id": file_id, "name": clean, "size": upload.size, "mime": mime})
+        except BaseException:
+            upload.abort()
+            raise
+        return self._file_view(self.db.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone())
+
+    def add_file_bytes(self, p: Participant, topic_id: str, name: str, data: bytes) -> dict[str, Any]:
+        self.check_upload(p, topic_id, len(data))
+        upload = self.begin_upload()
+        try:
+            upload.write(data)
+        except files.TooLarge as exc:
+            raise TooLarge(str(exc)) from exc
+        return self.add_file(p, topic_id, name, upload)
+
+    def list_files(self, p: Participant, topic_id: str) -> list[dict[str, Any]]:
+        self._topic(p, topic_id)
+        return self._topic_files(topic_id)
+
+    def file_info(self, p: Participant, file_id: int) -> tuple[dict[str, Any], Path]:
+        row = self._file_row(p, file_id)
+        return self._file_view(row), self.files.path(row["sha256"])
+
+    def read_file(
+        self, p: Participant, file_id: int, offset: int | None = None, limit: int | None = None, raw: bool = False
+    ) -> dict[str, Any]:
+        """A piece of a file for an agent: lines of text, a whole picture, or base64 bytes.
+
+        Text is read by lines (`offset` is the first line, from 1) and pictures whole; anything else,
+        or anything with `raw`, by bytes (`offset` from 0), base64-encoded."""
+        info, path = self.file_info(p, file_id)
+        if not raw and info["mime"] in files.IMAGE_TYPES and info["size"] <= READ_IMAGE_MAX:
+            return info | {"kind": "image", "data": path.read_bytes()}
+        if not raw and info["text"]:
+            lines = path.read_text("utf-8", errors="replace").splitlines(keepends=True)
+            start = max(1, offset or 1)
+            count = max(1, min(limit or READ_LINES, READ_LINES_MAX))
+            chunk: list[str] = []
+            size = 0
+            for line in lines[start - 1 : start - 1 + count]:
+                if chunk and size + len(line) > READ_CHARS_MAX:
+                    break
+                chunk.append(line[:READ_CHARS_MAX])
+                size += len(chunk[-1])
+            end = start - 1 + len(chunk)
+            return info | {"kind": "text", "total_lines": len(lines), "offset": start,
+                           "next_offset": end + 1 if end < len(lines) else None, "text": "".join(chunk)}
+        start = max(0, offset or 0)
+        count = max(1, min(limit or READ_BYTES, READ_BYTES_MAX))
+        with path.open("rb") as fh:
+            fh.seek(start)
+            data = fh.read(count)
+        end = start + len(data)
+        return info | {"kind": "bytes", "offset": start, "next_offset": end if end < info["size"] else None,
+                       "base64": base64.b64encode(data).decode()}
+
+    def delete_file(self, p: Participant, file_id: int) -> dict[str, Any]:
+        """Its uploader or a human approver deletes it; in a closed topic, only an approver."""
+        # The lock spans the blob's removal too, so an upload of the same content cannot slip in between.
+        with self._lock:
+            with self._tx():
+                row = self._file_row(p, file_id)
+                topic = self._topic(p, row["topic_id"])
+                if p.id != row["uploaded_by"] and not p.is_approver:
+                    raise Forbidden("only who uploaded the file or a human approver can delete it")
+                if topic["status"] == TopicStatus.CLOSED and not p.is_approver:
+                    raise Conflict(f"topic {row['topic_id']!r} is closed; its files stay as they are")
+                self.db.execute(
+                    "UPDATE files SET deleted_at = ?, deleted_by = ? WHERE id = ?", (self.clock(), p.id, file_id)
+                )
+                orphan = not self.db.execute(
+                    "SELECT 1 FROM files WHERE sha256 = ? AND deleted_at IS NULL", (row["sha256"],)
+                ).fetchone()
+                self._emit(row["topic_id"], "file.deleted", p.id, {"file_id": file_id, "name": row["name"]})
+            # The same content may be shared under another name or topic; it goes once nobody holds it.
+            if orphan:
+                self.files.remove(row["sha256"])
+        return {"file_id": file_id, "deleted": True}
+
     def _approval_denied(self, task_id: int, step: dict[str, Any]) -> bool:
         """Whether the last decision on this step's approval was a denial: the one case a step may be skipped."""
         if not step["needs_approval"] or step["approved"]:
@@ -1494,6 +1661,7 @@ class Hub:
             "open_proposals": proposals,
             "waiting_on": waiting_on,
             "recent_effects": effects,
+            "files": self._topic_files(topic_id),
         }
 
     def my_work(self, p: Participant) -> dict[str, Any]:

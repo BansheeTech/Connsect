@@ -164,6 +164,10 @@ def describe(e: dict[str, Any], name: Any) -> tuple[str, str, str]:
             verb = ("withdrew the question" if e["actor"] == d.get("asked_by")
                     else "turned down" if e["actor"] == d.get("to") else "cancelled the question")
             return f"{verb} “{d.get('question')}”", d.get("reason") or "", "neutral"
+        case "file.added":
+            return f"shared the file {d.get('name')} ({file_size(d.get('size') or 0)})", "", "info"
+        case "file.deleted":
+            return f"deleted the file {d.get('name')}", "", "neutral"
         case "approval.requested":
             return f"requests approval for step {d.get('step_id')} of task {task}", d.get("reason") or "", "warn"
         case "approval.decided":
@@ -179,6 +183,15 @@ def describe(e: dict[str, Any], name: Any) -> tuple[str, str, str]:
                 return f"Decided: {d.get('outcome')}", d.get("question") or "", "success"
             return f"No consensus on “{d.get('question')}”", "", "warn"
     return kind, "", "neutral"
+
+
+def file_size(size: int) -> str:
+    """As the topic window writes it (fileSize in frontend/src/format.ts)."""
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{round(size / 1024)} KB"
+    return f"{size / (1024 * 1024):.{1 if size < 10 * 1024 * 1024 else 0}f} MB"
 
 
 def client_label(client: str | None) -> str:

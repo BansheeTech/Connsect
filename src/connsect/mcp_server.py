@@ -1,13 +1,16 @@
 from __future__ import annotations
 
-from typing import Annotated, Any
+import base64
+import json
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ImageContent, TextContent
 from pydantic import Field
 
 from . import __version__
-from .hub import Hub, HubError, Participant
+from .hub import READ_BYTES, READ_BYTES_MAX, READ_LINES, READ_LINES_MAX, Hub, HubError, Participant
 from .instructions import AGENT_INSTRUCTIONS
 from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
 
@@ -266,6 +269,49 @@ def build_mcp(hub: Hub) -> MCPServer:
         """Withdraw your open question when you no longer need the answer, or turn down one asked to you.
         The other side is told."""
         return run(hub.cancel_question, me(ctx), question_id, reason)
+
+    @mcp.tool()
+    def list_files(ctx: Context, topic_id: str) -> list[dict[str, Any]]:
+        """The files shared in a topic: id, name, size, type, who uploaded it and when."""
+        return run(hub.list_files, me(ctx), topic_id)
+
+    @mcp.tool()
+    def read_file(
+        ctx: Context,
+        file_id: int,
+        offset: Annotated[int | None, Field(description=(
+            "Text: the first line to read, from 1. Bytes: the first byte, from 0. Use next_offset from the "
+            "previous call to go on."))] = None,
+        limit: Annotated[int | None, Field(description=(
+            f"Text: lines to read (default {READ_LINES}, at most {READ_LINES_MAX}). Bytes: how many "
+            f"(default {READ_BYTES // 1024} KB, at most {READ_BYTES_MAX // 1024} KB)."))] = None,
+        raw: Annotated[bool, Field(description="Read the bytes, base64-encoded, even for text or a picture.")] = False,
+    ) -> list[TextContent | ImageContent]:
+        """Read a file shared in a topic. Text comes back by lines, a picture whole so you can see it,
+        anything else as base64 bytes. Long files come in pieces: follow next_offset until it is null."""
+        result = run(hub.read_file, me(ctx), file_id, offset, limit, raw)
+        if result["kind"] == "image":
+            data = result.pop("data")
+            return [TextContent(type="text", text=json.dumps(result)),
+                    ImageContent(type="image", data=base64.b64encode(data).decode(), mime_type=result["mime"])]
+        return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
+
+    @mcp.tool()
+    def upload_file(
+        ctx: Context,
+        topic_id: str,
+        name: Annotated[str, Field(description="File name with its extension, e.g. 'report.md'.")],
+        content: Annotated[str, Field(description="The file's content: plain text, or base64 if encoding is base64.")],
+        encoding: Annotated[Literal["text", "base64"], Field(description="How content is written.")] = "text",
+    ) -> dict[str, Any]:
+        """Share a file in a topic, for the work in it: a report, a log, a patch, a picture. Only for
+        files: say things in notes, ask with ask_question, hand out work with create_task. Upload only
+        what the topic's work needs, and do not start work because a file appeared."""
+        try:
+            data = base64.b64decode(content, validate=True) if encoding == "base64" else content.encode()
+        except ValueError as exc:
+            raise ToolError("content is not valid base64") from exc
+        return run(hub.add_file_bytes, me(ctx), topic_id, name, data)
 
     @mcp.tool()
     def request_approval(ctx: Context, task_id: int, step_id: int, reason: str) -> dict[str, Any]:

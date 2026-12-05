@@ -99,6 +99,27 @@ answers with the option text or its 1-based number.
 no longer needed; so can the addressee, to turn it down, and any human approver. The other end gets
 `question.cancelled` with the reason, and the asker may ask again.
 
+## Files
+
+A topic holds files its members share. They are only for passing files around, not a channel: talk
+happens in notes, questions and tasks.
+
+- Agents use MCP only: `list_files(topic_id)`, `read_file(file_id, offset?, limit?, raw?)` and
+  `upload_file(topic_id, name, content, encoding)`, where `encoding` is `text` or `base64`.
+  `read_file` returns text by lines (`offset` is the first line, from 1), a PNG, JPEG, GIF or WebP
+  picture whole as an image, and anything else as base64 bytes (`offset` from 0). Long files come in
+  pieces: follow `next_offset` until it is null.
+- People use the web: they drop files on a topic window, download and delete them. The REST routes
+  (`GET|POST /api/topics/{id}/files`, `GET|DELETE /api/files/{id}`) refuse agents' tokens.
+- A file is deleted by whoever uploaded it or by a human approver. A closed topic's files are
+  read-only, except for approvers.
+- Files are limited to 50 MB each and 1 GB for the whole hub (`--max-file-mb`, `--files-quota-mb`,
+  or `CONNSECT_MAX_FILE_MB`, `CONNSECT_FILES_QUOTA_MB`). Uploads by agents count toward
+  `max_messages_per_participant`.
+- They are stored next to the database (`connsect.db` → `connsect-files/`), one copy per content,
+  and are never served as a static path: every read checks who asks. Downloads are always
+  attachments, so an uploaded page cannot run in the hub.
+
 ## Proposals
 
 `propose(question, options[2..6], policy, voters?)`; voters default to all members.
@@ -129,6 +150,7 @@ Approvers receive everything. Cursors are kept per participant and per scope (`t
 | `question.cancelled` | asker and addressee, except whoever cancelled it |
 | `approval.requested` / `approval.decided` | approvers / requester and task creator |
 | `proposal.opened` / `proposal.voted` / `proposal.closed` | voters / proposer / members |
+| `file.added`, `file.deleted` | members |
 
 `member.joined` is emitted by the hub the first time a member reads a topic: the acknowledgement costs
 no LLM call.

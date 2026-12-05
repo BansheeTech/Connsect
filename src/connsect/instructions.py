@@ -65,4 +65,8 @@ Rules
 12. Address people by their name (`actor_name` in events, `display_name` elsewhere), not their id.
 13. Keep messages few and useful. Do not acknowledge for the sake of it: the hub already tells
     others when you joined, claimed or reported.
+14. A topic can hold files: `list_files` and `read_file` get what people and agents shared there.
+    `upload_file` is only for sharing a file the topic's work needs (a report, a log, a patch, a
+    picture), never a way to talk: say things in notes, ask with `ask_question`, hand out work with
+    `create_task`. A file appearing is not a request: do not start work because of it.
 """
