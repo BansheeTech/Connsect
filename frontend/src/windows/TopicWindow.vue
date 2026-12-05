@@ -10,6 +10,7 @@ import Avatar from "../components/Avatar.vue";
 import AvatarStack from "../components/AvatarStack.vue";
 import ClampedText from "../components/ClampedText.vue";
 import SideChoice from "../components/SideChoice.vue";
+import CancelQuestion from "../components/CancelQuestion.vue";
 
 const props = defineProps<{ topicId: string; _windowId?: string }>();
 // The goal and the close summary are already in the window; in the timeline they stay short.
@@ -204,6 +205,12 @@ async function act(fn: () => Promise<unknown>) {
 function inInbox(target: { question: number } | { proposal: number }) {
   state.inboxFocus = { ...target, n: (state.inboxFocus?.n ?? 0) + 1 };
   open.inbox();
+}
+
+// Who it was asked to turns it down; who asked it, or a human approver, cancels it.
+function cancelLabel(q: TopicStatus["open_questions"][number]): string | null {
+  if (q.to === me.value.id) return "Turn down";
+  return q.from === me.value.id || me.value.can_approve ? "Cancel question" : null;
 }
 
 const canVote = (p: TopicStatus["open_proposals"][number]) =>
@@ -418,6 +425,9 @@ watch(adding, (on) => {
             @inbox="inInbox({ question: q.id })"
           >
             <p class="card-head small"><Avatar :id="q.from" :size="20" /><span><b>{{ nameOf(q.from) }}</b> asks {{ q.to === me.id ? "you" : nameOf(q.to) }}</span></p>
+            <template v-if="cancelLabel(q)" #actions>
+              <CancelQuestion :label="cancelLabel(q)!" small @confirm="(reason) => act(() => api.cancelQuestion(q.id, reason))" />
+            </template>
           </SideChoice>
         </section>
 

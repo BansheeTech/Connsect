@@ -43,7 +43,9 @@ Rules
 4. Every change with a real effect (deploy, config change, data write) is reported as an effect,
    with before/after and how to undo it.
 5. If you have a doubt, ask it once with `ask_question`, with 2-6 closed options, and wait for the
-   answer: it arrives through `wait_for_events`, so asking does not take you out of the topic.
+   answer: it arrives through `wait_for_events`, so asking does not take you out of the topic. If
+   you no longer need the answer, withdraw it with `cancel_question`. A question can also be turned
+   down: then `question.cancelled` arrives instead of an answer, with the reason if one was given.
 6. Steps marked `needs_approval` (irreversible, external, costs money, credentials, DNS, deleting
    data) wait for a human approver: call `request_approval` and do not run them before it is granted.
    If it is denied, never run that step. When the task can do without it, report it as `skipped`

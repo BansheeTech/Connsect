@@ -151,6 +151,19 @@ def test_rest_for_humans(server):
     assert httpx.get(f"{url}/api/topics/rest/export", headers=claude, params={"format": "doc"}).status_code == 422
 
 
+def test_a_person_turns_down_a_question_from_the_web(server):
+    url = server["url"]
+    owner = {"Authorization": f"Bearer {server['owner']}"}
+    claude = {"Authorization": f"Bearer {server['claude']}"}
+    httpx.post(f"{url}/api/topics", headers=owner, json={"topic_id": "ask", "title": "Ask", "members": ["claude"]})
+    r = httpx.post(f"{url}/api/topics/ask/questions", headers=claude,
+                   json={"to": "owner", "question": "Ship today?", "options": ["yes", "no"]})
+    qid = r.json()["question_id"]
+    r = httpx.post(f"{url}/api/questions/{qid}/cancel", headers=owner, json={})
+    assert r.status_code == 200 and r.json()["status"] == "cancelled"
+    assert httpx.post(f"{url}/api/questions/{qid}/cancel", headers=owner, json={}).status_code == 409
+
+
 def test_browser_session_with_csrf_header(server):
     url = server["url"]
     with httpx.Client(base_url=url) as browser:

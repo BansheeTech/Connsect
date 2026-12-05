@@ -48,9 +48,12 @@ watch(
     <div v-else class="side-options">
       <span v-for="o in options" :key="o" class="muted small ellipsis" :title="o">{{ o }}</span>
     </div>
-    <div v-if="cut">
-      <button v-if="actionable" type="button" class="link small" @click="emit('inbox')">{{ inboxLabel }}</button>
-      <button v-else type="button" class="link small" @click="reading = true">Read more</button>
+    <div v-if="cut || $slots.actions" class="row wrap between">
+      <template v-if="cut">
+        <button v-if="actionable" type="button" class="link small" @click="emit('inbox')">{{ inboxLabel }}</button>
+        <button v-else type="button" class="link small" @click="reading = true">Read more</button>
+      </template>
+      <slot name="actions" />
     </div>
     <TextDialog v-model:visible="reading" :text="whole" :title="title" :owner-id="ownerId" />
   </article>

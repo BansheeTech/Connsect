@@ -258,6 +258,16 @@ def build_mcp(hub: Hub) -> MCPServer:
         return run(hub.answer_question, me(ctx), question_id, option)
 
     @mcp.tool()
+    def cancel_question(
+        ctx: Context,
+        question_id: int,
+        reason: Annotated[str, Field(description="Why, in a few words; optional.")] = "",
+    ) -> dict[str, Any]:
+        """Withdraw your open question when you no longer need the answer, or turn down one asked to you.
+        The other side is told."""
+        return run(hub.cancel_question, me(ctx), question_id, reason)
+
+    @mcp.tool()
     def request_approval(ctx: Context, task_id: int, step_id: int, reason: str) -> dict[str, Any]:
         """Ask a human approver to allow a step marked needs_approval. Say exactly what will happen."""
         return run(hub.request_approval, me(ctx), task_id, step_id, reason)

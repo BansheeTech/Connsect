@@ -102,6 +102,10 @@ class Reason(BaseModel):
     reason: str
 
 
+class OptionalReason(BaseModel):
+    reason: str = ""
+
+
 class Ask(BaseModel):
     to: str
     question: str
@@ -446,6 +450,10 @@ def create_app(
     @app.post("/api/questions/{question_id}/answer")
     async def answer(p: Me, question_id: int, body: Answer) -> dict[str, Any]:
         return hub.answer_question(p, question_id, body.option)
+
+    @app.post("/api/questions/{question_id}/cancel")
+    async def cancel_question(p: Me, question_id: int, body: OptionalReason) -> dict[str, Any]:
+        return hub.cancel_question(p, question_id, body.reason)
 
     @app.post("/api/proposals/{proposal_id}/vote")
     async def vote(p: Me, proposal_id: int, body: Vote) -> dict[str, Any]:

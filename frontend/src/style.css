@@ -949,6 +949,17 @@ textarea.input {
   line-clamp: 3;
   overflow: hidden;
 }
+.cancel-question {
+  color: var(--ink-2);
+}
+/* The reason takes its own line, under whatever shares the row with the link. */
+.cancel-question-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 100%;
+  min-width: 0;
+}
 .side-options {
   display: flex;
   flex-direction: column;

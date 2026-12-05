@@ -245,6 +245,8 @@ export const api = {
   cancel: (id: number, reason: string) => call<Task>("POST", `/api/tasks/${id}/cancel`, { reason }),
 
   answer: (questionId: number, option: string) => call<{ answer: string }>("POST", `/api/questions/${questionId}/answer`, { option }),
+  cancelQuestion: (questionId: number, reason = "") =>
+    call<{ status: string }>("POST", `/api/questions/${questionId}/cancel`, { reason }),
   decide: (approvalId: number, approve: boolean, note: string) =>
     call<{ status: string }>("POST", `/api/approvals/${approvalId}/decide`, { approve, note }),
   vote: (proposalId: number, option: string, comment = "") =>

@@ -6,6 +6,7 @@ import { label, statusTone, time } from "../format";
 import { open } from "../wm";
 import Avatar from "../components/Avatar.vue";
 import AvatarStack from "../components/AvatarStack.vue";
+import CancelQuestion from "../components/CancelQuestion.vue";
 
 defineProps<{ _windowId?: string }>();
 
@@ -110,6 +111,9 @@ watch(
         <p>{{ q.question }}</p>
         <div class="row wrap">
           <button v-for="o in q.options" :key="o" class="btn option wraps" @click="act(() => api.answer(q.id, o))"><span>{{ o }}</span></button>
+        </div>
+        <div class="row">
+          <CancelQuestion label="Turn down" @confirm="(reason) => act(() => api.cancelQuestion(q.id, reason))" />
         </div>
       </article>
     </section>

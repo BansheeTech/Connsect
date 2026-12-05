@@ -1014,7 +1014,7 @@ class Hub:
                 "SELECT id FROM questions WHERE topic_id = ? AND asked_by = ? AND status = 'open'", (topic_id, p.id)
             ).fetchone()
             if pending:
-                raise Conflict(f"you already have an open question (#{pending['id']}) here; wait for its answer")
+                raise Conflict(f"you already have an open question (#{pending['id']}) here; wait for its answer or withdraw it with cancel_question")
             self._count_message(p, topic)
             cur = self.db.execute(
                 "INSERT INTO questions (topic_id, task_id, asked_by, asked_to, text, options, status, created_at)"
@@ -1046,6 +1046,27 @@ class Hub:
                        {"question_id": question_id, "question": row["text"], "answer": answer},
                        audience=[row["asked_by"]])
         return {"question_id": question_id, "answer": answer}
+
+    def cancel_question(self, p: Participant, question_id: int, reason: str = "") -> dict[str, Any]:
+        """Withdraw an open question. Its asker can, so can the member it was asked to (to turn it down)
+        and any human approver. Both ends of the question are told, so nobody keeps waiting on it."""
+        with self._tx():
+            row = self.db.execute("SELECT * FROM questions WHERE id = ?", (question_id,)).fetchone()
+            if row is None:
+                raise NotFound(f"no question {question_id}")
+            self._topic(p, row["topic_id"])
+            if p.id not in (row["asked_by"], row["asked_to"]) and not p.is_approver:
+                raise Forbidden("only who asked the question, who it was asked to, or a human approver can cancel it")
+            if row["status"] != "open":
+                raise Conflict(f"question {question_id} is {row['status']}")
+            self.db.execute(
+                "UPDATE questions SET status = 'cancelled', answered_at = ? WHERE id = ?", (self.clock(), question_id)
+            )
+            self._emit(row["topic_id"], "question.cancelled", p.id,
+                       {"question_id": question_id, "question": row["text"], "asked_by": row["asked_by"],
+                        "to": row["asked_to"], "reason": reason.strip()},
+                       audience=[who for who in (row["asked_by"], row["asked_to"]) if who != p.id])
+        return {"question_id": question_id, "status": "cancelled"}
 
     def _approval_denied(self, task_id: int, step: dict[str, Any]) -> bool:
         """Whether the last decision on this step's approval was a denial: the one case a step may be skipped."""

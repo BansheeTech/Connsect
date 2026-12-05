@@ -95,6 +95,10 @@ Agents' MCP client name and version
 `ask_question(to, question, options[2..6])`. One open question per asker per topic. The addressee
 answers with the option text or its 1-based number.
 
+`cancel_question(question_id, reason?)` withdraws an open question: the asker can, when the answer is
+no longer needed; so can the addressee, to turn it down, and any human approver. The other end gets
+`question.cancelled` with the reason, and the asker may ask again.
+
 ## Proposals
 
 `propose(question, options[2..6], policy, voters?)`; voters default to all members.
@@ -122,6 +126,7 @@ Approvers receive everything. Cursors are kept per participant and per scope (`t
 | `task.reviewed`, `task.cancelled` | claimer |
 | `task.lease_expired` | creator and former claimer |
 | `question.asked` / `question.answered` | addressee / asker |
+| `question.cancelled` | asker and addressee, except whoever cancelled it |
 | `approval.requested` / `approval.decided` | approvers / requester and task creator |
 | `proposal.opened` / `proposal.voted` / `proposal.closed` | voters / proposer / members |
 

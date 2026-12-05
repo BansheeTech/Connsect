@@ -160,6 +160,10 @@ def describe(e: dict[str, Any], name: Any) -> tuple[str, str, str]:
             return f"asked {name(d.get('to'))}: {d.get('question')}", options, "warn"
         case "question.answered":
             return f"answered “{d.get('question')}”: {d.get('answer')}", "", "success"
+        case "question.cancelled":
+            verb = ("withdrew the question" if e["actor"] == d.get("asked_by")
+                    else "turned down" if e["actor"] == d.get("to") else "cancelled the question")
+            return f"{verb} “{d.get('question')}”", d.get("reason") or "", "neutral"
         case "approval.requested":
             return f"requests approval for step {d.get('step_id')} of task {task}", d.get("reason") or "", "warn"
         case "approval.decided":

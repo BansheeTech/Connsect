@@ -190,6 +190,39 @@ def test_one_open_question_with_closed_options(hub: Hub, people):
     hub.ask_question(hermes, "tp", "claude", "Now another", ["a", "b"])  # allowed again
 
 
+def test_a_question_is_withdrawn_or_turned_down(hub: Hub, people):
+    claude, hermes, deepseek, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes", "deepseek"])
+    hub.fetch_events(claude, "tp")
+    hub.fetch_events(hermes, "tp")
+
+    # The asker withdraws it: the addressee is told, and the asker may ask again.
+    q = hub.ask_question(hermes, "tp", "claude", "Full build?", ["yes", "no"])
+    with pytest.raises(Forbidden):
+        hub.cancel_question(deepseek, q["question_id"])  # neither end of it, nor an approver
+    assert hub.cancel_question(hermes, q["question_id"], "found it in the logs")["status"] == "cancelled"
+    told = [e for e in hub.fetch_events(claude, "tp") if e["type"] == "question.cancelled"]
+    assert told and told[0]["data"]["reason"] == "found it in the logs"
+    with pytest.raises(Conflict):
+        hub.answer_question(claude, q["question_id"], "yes")
+    with pytest.raises(Conflict):
+        hub.cancel_question(hermes, q["question_id"])
+
+    # The addressee turns it down: the asker is told instead of getting an answer.
+    q = hub.ask_question(hermes, "tp", "claude", "Purge the cache?", ["yes", "no"])
+    hub.cancel_question(claude, q["question_id"], "not my call")
+    assert "question.cancelled" in types(hub.fetch_events(hermes, "tp"))
+
+    # A human approver can clear it too, and both ends hear of it.
+    q = hub.ask_question(hermes, "tp", "claude", "Rotate the logs?", ["yes", "no"])
+    hub.cancel_question(owner, q["question_id"])
+    assert "question.cancelled" in types(hub.fetch_events(hermes, "tp"))
+    assert "question.cancelled" in types(hub.fetch_events(claude, "tp"))
+    assert hub.topic_status(owner, "tp")["open_questions"] == []
+    with pytest.raises(NotFound):
+        hub.cancel_question(owner, 999)
+
+
 def test_majority_vote(hub: Hub, people):
     claude, hermes, deepseek, _ = people
     hub.open_topic(claude, "tp", "T", members=["hermes", "deepseek"])

@@ -98,6 +98,10 @@ export function describe(e: HubEvent): Described {
       return { text: `asked ${d.to}: ${d.question}`, detail: (d.options ?? []).map((o: string, i: number) => `${i + 1}. ${o}`).join("\n"), tone: "warn" };
     case "question.answered":
       return { text: `answered “${d.question}”: ${d.answer}`, tone: "success" };
+    case "question.cancelled": {
+      const verb = e.actor === d.asked_by ? "withdrew the question" : e.actor === d.to ? "turned down" : "cancelled the question";
+      return { text: `${verb} “${d.question}”`, detail: d.reason || undefined, tone: "neutral" };
+    }
     case "approval.requested":
       return { text: `requests approval for step ${d.step_id} of task #${d.task_id}`, detail: d.reason, tone: "warn", taskId: d.task_id };
     case "approval.decided":
