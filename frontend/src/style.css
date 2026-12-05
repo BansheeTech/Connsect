@@ -279,7 +279,8 @@ pre {
 .link:hover {
   text-decoration: underline;
 }
-:is(.btn, .link, .list-item, .dock-item, .room, .who, .picker-row, .input, .composer textarea, summary):focus-visible {
+/* Text fields mark focus with their own border, so they get no outline on top. */
+:is(.btn, .link, .list-item, .dock-item, .room, .who, .picker-row, summary):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -301,7 +302,6 @@ pre {
 .input:focus {
   outline: none;
   border-color: var(--ink);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 10%, transparent);
 }
 .input.small {
   padding: 5px 8px;
@@ -1105,6 +1105,10 @@ textarea.input {
 .side-scroll .block {
   min-width: 0;
 }
+/* The column scrolls as a whole: its parts keep their height instead of squeezing the tab panel. */
+.side-scroll > * {
+  flex-shrink: 0;
+}
 .count {
   margin-left: 5px;
   color: var(--ink-3);
@@ -1530,6 +1534,62 @@ textarea.input {
 }
 .agent-actions {
   gap: 2px;
+}
+.agents-pane {
+  container-type: inline-size;
+}
+.agent-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.agent-name b {
+  flex: 0 1 auto;
+}
+.agent-name .muted {
+  flex: 0 3 auto;
+}
+/* In a narrow window the actions get their own line under the agent, as one toolbar. */
+@container (max-width: 560px) {
+  .agent-head {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+  .agent-actions {
+    flex-basis: 100%;
+    gap: 6px;
+    margin-left: 42px;
+  }
+  .agent-actions .btn {
+    border-color: var(--rule);
+    background: var(--paper-raised);
+    color: var(--ink-2);
+  }
+  .agent-actions .agent-remove {
+    margin-left: auto;
+    border-color: color-mix(in srgb, var(--bad) 35%, transparent);
+    color: var(--bad);
+  }
+  .agent-actions .agent-remove:hover:not(:disabled) {
+    background: var(--bad-wash);
+    color: var(--bad);
+  }
+  .agent-actions .btn[aria-expanded="true"] {
+    border-color: var(--ink-3);
+    color: var(--ink);
+  }
+  .agent-actions .agent-remove[aria-expanded="true"] {
+    border-color: var(--bad);
+    background: var(--bad-wash);
+    color: var(--bad);
+  }
+}
+@media (pointer: coarse) {
+  .agent-actions .btn.small {
+    height: 32px;
+    padding: 0 12px;
+  }
 }
 .agent-panel {
   margin: 10px 0 2px 42px;
@@ -1961,7 +2021,6 @@ textarea.input {
 .signin-card input:focus {
   outline: none;
   border-color: var(--ink);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ink) 10%, transparent);
 }
 .first-run {
   display: flex;
@@ -2118,6 +2177,20 @@ a.btn {
     flex: none;
     margin-left: -6px;
   }
+  /* A long press on a phone selects text and opens the system's callout over the list; while that
+     selection lasts, taps and swipes move its handles instead of pressing buttons or scrolling. The
+     panel is controls, so it does not select; fields still do, and whole texts open in dialogs. */
+  .side,
+  .side * {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .side input,
+  .side textarea {
+    -webkit-user-select: text;
+    user-select: text;
+  }
   .who-name,
   .room-label,
   .brand-name {
@@ -2182,5 +2255,16 @@ a.btn {
   }
   .dock-windows {
     mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+  }
+}
+
+/* Safari on iPhone and iPad zooms the page in on any field whose text is under 16px when it takes
+   focus, and leaves it zoomed. On touch screens every field writes at 16px, so focusing one never
+   zooms; pinch zoom is untouched, which a maximum-scale in the viewport would take away on Android. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]),
+  textarea,
+  select {
+    font-size: 16px !important;
   }
 }

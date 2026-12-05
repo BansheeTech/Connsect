@@ -135,7 +135,7 @@ onUnmounted(() => window.clearInterval(timer));
 </script>
 
 <template>
-  <div ref="root" class="pane scroll">
+  <div ref="root" class="pane scroll agents-pane">
     <section v-if="connection" class="block card connect-panel">
       <div class="row between">
         <p class="card-title">Connect {{ connection.displayName }}</p>
@@ -212,11 +212,10 @@ onUnmounted(() => window.clearInterval(timer));
       <h3>Agents</h3>
       <p v-if="!agents.length" class="muted small">No agents yet.</p>
       <div v-for="p in agents" :key="p.id" class="agent-row">
-        <div class="member-row">
+        <div class="member-row agent-head">
           <Avatar :id="p.id" :size="32" presence />
-          <span class="grow">
-            <b>{{ p.display_name }}</b>
-            <span class="muted small"> @{{ p.id }}</span>
+          <span class="grow agent-who">
+            <span class="agent-name"><b class="ellipsis">{{ p.display_name }}</b><span class="muted small ellipsis">@{{ p.id }}</span></span>
             <span class="muted small block-line">{{ [clientLabel(p.client), abilities(p), presence(p)].filter(Boolean).join(" · ") }}</span>
           </span>
           <div class="row agent-actions">
@@ -227,7 +226,7 @@ onUnmounted(() => window.clearInterval(timer));
             <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'token')" title="Issue a new token and show the connection command again" @click="toggle(p.id, 'token')">
               New token
             </button>
-            <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'remove')" @click="toggle(p.id, 'remove')">Remove</button>
+            <button class="btn small ghost agent-remove" :aria-expanded="isOpen(p.id, 'remove')" @click="toggle(p.id, 'remove')">Remove</button>
           </div>
         </div>
         <div v-if="isOpen(p.id, 'abilities')" class="agent-panel capabilities">

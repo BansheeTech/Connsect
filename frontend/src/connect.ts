@@ -56,20 +56,60 @@ export function clientFromReport(client: string | null | undefined): ClientId {
   return "other";
 }
 
-// The Clipboard API is missing on plain http off localhost.
+// The Clipboard API needs a secure context; a hub served over plain http on a LAN has none, so the
+// copy falls back to the older command. That fallback must not focus an editable field: on phones a
+// focused field reserves room for the keyboard, and removing it while focused leaves the page squeezed.
 export async function copy(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
+    return copyThroughEvent(text) || copyThroughSelection(text);
   }
+}
+
+// Writes the text into the copy event itself, with nothing selected or focused.
+function copyThroughEvent(text: string): boolean {
+  let written = false;
+  const onCopy = (e: ClipboardEvent) => {
+    if (!e.clipboardData) return;
+    e.clipboardData.setData("text/plain", text);
+    e.preventDefault();
+    written = true;
+  };
+  document.addEventListener("copy", onCopy);
+  try {
+    document.execCommand("copy");
+  } catch {
+    /* not supported: the next way is tried */
+  } finally {
+    document.removeEventListener("copy", onCopy);
+  }
+  return written;
+}
+
+// Selects the text in a read-only field, which takes the selection without opening a keyboard, and
+// gives focus back to where it was.
+function copyThroughSelection(text: string): boolean {
+  const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.readOnly = true;
+  area.setAttribute("aria-hidden", "true");
+  // 16px keeps iOS from zooming in on the field.
+  Object.assign(area.style, { position: "fixed", top: "0", left: "-9999px", fontSize: "16px", opacity: "0" });
+  document.body.appendChild(area);
+  area.focus({ preventScroll: true });
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.blur();
+  area.remove();
+  window.getSelection()?.removeAllRanges();
+  before?.focus({ preventScroll: true });
+  return ok;
 }

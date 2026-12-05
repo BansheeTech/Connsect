@@ -143,8 +143,12 @@ async function sendFromDialog() {
   if (!draft.value) composing.value = false;
 }
 
-// On phones the side column is a panel over the conversation, opened from the header.
+// On phones the side column is a panel over the conversation, opened from the header. Its menus close
+// with it, so none is left floating over the conversation.
 const sideOpen = ref(false);
+watch(sideOpen, (open) => {
+  if (!open) exportOpen.value = false;
+});
 
 const composerEl = ref<HTMLTextAreaElement | null>(null);
 const mention = ref<{ start: number; query: string } | null>(null);
@@ -264,6 +268,7 @@ const sideTab = ref<SideTab>(TABS.some((t) => t.id === storedTab) ? (storedTab a
 const tabMotion = ref("tab-right");
 watch(sideTab, (tab, before) => {
   localStorage.setItem(TAB_KEY, tab);
+  exportOpen.value = false;
   const order = TABS.map((t) => t.id);
   tabMotion.value = order.indexOf(tab) > order.indexOf(before) ? "tab-right" : "tab-left";
 });
@@ -395,9 +400,27 @@ async function share(list: Iterable<File>) {
 }
 
 const carriesFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+// Files are dropped with a mouse. On touch screens a long press can start a drag the browser never
+// ends with dragleave or drop, which would leave the overlay over the window, so it is not offered there.
+const canDrop = window.matchMedia("(hover: hover) and (pointer: fine)");
+// While something is dragged over the window, dragover fires every few dozen milliseconds; when it
+// stops, the drag ended somewhere, so the overlay goes even if no dragleave or drop arrived.
+let dragWatch: number | undefined;
+function endDrag() {
+  window.clearTimeout(dragWatch);
+  dragDepth = 0;
+  dragging.value = false;
+}
+window.addEventListener("dragend", endDrag);
+window.addEventListener("drop", endDrag);
+onUnmounted(() => {
+  window.removeEventListener("dragend", endDrag);
+  window.removeEventListener("drop", endDrag);
+  window.clearTimeout(dragWatch);
+});
 
 function onDragEnter(e: DragEvent) {
-  if (!canShare.value || !carriesFiles(e)) return;
+  if (!canShare.value || !canDrop.matches || !carriesFiles(e)) return;
   dragDepth++;
   dragging.value = true;
 }
@@ -407,8 +430,7 @@ function onDragLeave() {
 }
 
 function onDrop(e: DragEvent) {
-  dragDepth = 0;
-  dragging.value = false;
+  endDrag();
   if (!canShare.value || !e.dataTransfer) return;
   const items = [...e.dataTransfer.items].filter((i) => i.kind === "file");
   const folders = items.filter((i) => i.webkitGetAsEntry?.()?.isDirectory).length;
@@ -429,9 +451,11 @@ const fileIds = computed(() => new Set((status.value?.files ?? []).map((f) => f.
 const canDelete = (f: SharedFile) => me.value.can_approve || (f.uploaded_by === me.value.id && !closed.value);
 
 function onDragOver(e: DragEvent) {
-  if (!canShare.value || !carriesFiles(e) || !e.dataTransfer) return;
+  if (!canShare.value || !canDrop.matches || !carriesFiles(e) || !e.dataTransfer) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = "copy";
+  window.clearTimeout(dragWatch);
+  dragWatch = window.setTimeout(endDrag, 400);
 }
 const deleting = ref<SharedFile | null>(null);
 const confirmingDelete = ref(false);
