@@ -349,6 +349,31 @@ textarea.input {
 .form {
   gap: 16px;
 }
+.sound-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 22px;
+}
+.sound-list.off .check {
+  opacity: 0.5;
+  cursor: default;
+}
+.sound-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.sound-volume {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sound-volume input {
+  flex: 1;
+  max-width: 220px;
+  accent-color: var(--ink);
+}
 .step-edit {
   display: flex;
   flex-direction: column;

@@ -3,6 +3,7 @@
 import { reactive } from "vue";
 import { api, ApiError, type HubEvent, type MyWork, type Participant, type Topic } from "./api";
 import { focusedTopic } from "./wm";
+import { chime } from "./sounds";
 
 export const state = reactive({
   me: null as Participant | null,
@@ -159,6 +160,7 @@ async function startFeed(after: number) {
       state.online = true;
       cursor = Math.max(cursor, res.last_seq);
       res.events.forEach(apply);
+      chime(res.events, state.me);
     } catch (e) {
       if (abort.signal.aborted) return;
       if (e instanceof ApiError && e.status === 403) {

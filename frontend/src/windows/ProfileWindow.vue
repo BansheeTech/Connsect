@@ -4,6 +4,7 @@ import { api } from "../api";
 import { attempt, refreshParticipants, signOut, state, toast } from "../state";
 import { setTheme, theme, type ThemeChoice } from "../theme";
 import IconEditor from "../components/IconEditor.vue";
+import { playSound, SOUND_KINDS, soundPrefs } from "../sounds";
 
 defineProps<{ _windowId?: string }>();
 const editorKey = ref(0);
@@ -59,6 +60,31 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
         </button>
       </div>
       <p class="muted small">Saved in this browser.</p>
+    </section>
+
+    <section class="block">
+      <h3>Sounds</h3>
+      <label class="check">
+        <input v-model="soundPrefs.on" type="checkbox" />
+        <span>Play a short sound when something happens in your topics</span>
+      </label>
+      <div class="sound-list" :class="{ off: !soundPrefs.on }">
+        <div v-for="k in SOUND_KINDS" :key="k.id" class="sound-row">
+          <label class="check grow">
+            <input v-model="soundPrefs.kinds[k.id]" type="checkbox" :disabled="!soundPrefs.on" />
+            <span>
+              <span class="block-line">{{ k.label }}</span>
+              <span class="muted small block-line">{{ k.hint }}</span>
+            </span>
+          </label>
+          <button type="button" class="btn small ghost" :title="`Play the ${k.label.toLowerCase()} sound`" @click="playSound(k.id)">Play</button>
+        </div>
+        <label class="sound-volume small">
+          <span class="muted">Volume</span>
+          <input v-model.number="soundPrefs.volume" type="range" min="0" max="1" step="0.05" :disabled="!soundPrefs.on" @change="playSound('answer')" />
+        </label>
+      </div>
+      <p class="muted small">Saved in this browser. With several tabs open, only one of them plays.</p>
     </section>
 
     <section class="block">
