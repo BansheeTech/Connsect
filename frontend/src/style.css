@@ -690,6 +690,14 @@ textarea.input {
   user-select: text;
 }
 /* Replaces Prism's dialog footer, which is not rendered when the footer slot is used. */
+.confirm-message {
+  margin: 0;
+  padding: 18px 22px 20px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
 .clamp-actions {
   display: flex;
   justify-content: flex-end;

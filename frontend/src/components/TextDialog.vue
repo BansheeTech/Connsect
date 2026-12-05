@@ -1,30 +1,14 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref } from "vue";
 import { PrismDialog } from "@prism-wm/vue";
 import { copy } from "../connect";
+import { useDialogPlacement } from "../dialog";
 import { toast } from "../state";
 
 // A long text, whole, with a button to copy it.
 const props = withDefaults(defineProps<{ text: string; title: string; ownerId?: string }>(), { ownerId: undefined });
 const visible = defineModel<boolean>("visible", { required: true });
-
-// Prism measures the dialog's height at this width, so it must fit the screen. It centres the dialog
-// over its owner window, using the window's desktop bounds; on phones the window fills the screen
-// instead, so there the dialog belongs to the whole app and is centred on the screen.
-const MAX_WIDTH = 560;
-const MARGIN = 16;
-const width = ref(MAX_WIDTH);
-const onPhone = ref(false);
-
-watch(
-  visible,
-  (on) => {
-    if (!on) return;
-    width.value = Math.min(MAX_WIDTH, window.innerWidth - 2 * MARGIN);
-    onPhone.value = window.matchMedia("(max-width: 768px)").matches;
-  },
-  { immediate: true },
-);
+const { width, onPhone } = useDialogPlacement(visible, 560);
 
 const copied = ref(false);
 async function copyText() {

@@ -11,6 +11,7 @@ import AvatarStack from "../components/AvatarStack.vue";
 import ClampedText from "../components/ClampedText.vue";
 import SideChoice from "../components/SideChoice.vue";
 import CancelQuestion from "../components/CancelQuestion.vue";
+import ConfirmDialog from "../components/ConfirmDialog.vue";
 
 const props = defineProps<{ topicId: string; _windowId?: string }>();
 // The goal and the close summary are already in the window; in the timeline they stay short.
@@ -255,8 +256,17 @@ async function addMembers() {
   await attempt(refreshTopics);
 }
 
-async function removeMember(id: string) {
-  if (!window.confirm(`Remove ${id} from this topic? Its claimed tasks go back to the queue.`)) return;
+const removing = ref<string | null>(null);
+const confirmingRemove = ref(false);
+
+function askRemove(id: string) {
+  removing.value = id;
+  confirmingRemove.value = true;
+}
+
+async function removeMember() {
+  const id = removing.value;
+  if (!id) return;
   await act(() => api.removeMember(props.topicId, id));
   await attempt(refreshTopics);
 }
@@ -507,7 +517,7 @@ watch(adding, (on) => {
               v-if="canManage && m.id !== topic?.created_by"
               class="link small remove"
               :title="`Remove ${m.id} from this topic`"
-              @click="removeMember(m.id)"
+              @click="askRemove(m.id)"
             >
               remove
             </button>
@@ -516,6 +526,15 @@ watch(adding, (on) => {
             <ParticipantPicker v-model="toAdd" :exclude="members" />
             <button class="btn small primary" :disabled="!toAdd.length" @click="addMembers">Add {{ toAdd.length || "" }}</button>
           </div>
+          <ConfirmDialog
+            v-model:visible="confirmingRemove"
+            :title="`Remove ${removing ? nameOf(removing) : ''}`"
+            :message="`${removing ? nameOf(removing) : ''} (@${removing}) leaves this topic. Tasks they claimed go back to the queue, and questions asked to them are cancelled.`"
+            confirm-label="Remove"
+            danger
+            :owner-id="props._windowId"
+            @confirm="removeMember"
+          />
         </section>
 
         <section v-if="status.recent_effects.length" class="block">
