@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { PrismWindowManager, useWindowManager, type WindowState } from "@prism-wm/vue";
 import { DOCK_HEIGHT, focusedTopic, open, wm } from "./wm";
 import { boot, loadHealth, signOut, state } from "./state";
+import { windowStyle } from "./theme";
 import SignIn from "./components/SignIn.vue";
 import InboxWindow from "./windows/InboxWindow.vue";
 import TopicWindow from "./windows/TopicWindow.vue";
@@ -92,7 +93,14 @@ onMounted(() => {
   <div v-if="state.booting" class="splash"><BrandMark :size="36" class="splash-mark" /></div>
   <SignIn v-else-if="!state.me" />
   <template v-else>
-    <PrismWindowManager :store="wm" :resolve-component="resolve" :is-mobile="isMobile" :taskbar-height="DOCK_HEIGHT" motion="standard">
+    <PrismWindowManager
+      :store="wm"
+      :resolve-component="resolve"
+      :is-mobile="isMobile"
+      :taskbar-height="DOCK_HEIGHT"
+      :appearance="windowStyle"
+      motion="standard"
+    >
       <template #icon="{ window }">
         <span class="win-glyph"><WindowGlyph :app="window.appId" /></span>
       </template>

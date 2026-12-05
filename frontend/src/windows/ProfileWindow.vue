@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { api } from "../api";
 import { attempt, refreshParticipants, signOut, state, toast } from "../state";
-import { setTheme, theme, type ThemeChoice } from "../theme";
+import { setTheme, setWindowStyle, theme, windowStyle, type ThemeChoice, type WindowStyle } from "../theme";
 import IconEditor from "../components/IconEditor.vue";
 import { playSound, SOUND_KINDS, soundPrefs } from "../sounds";
 
@@ -29,6 +29,11 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
   { id: "system", label: "Same as the system" },
   { id: "light", label: "Light" },
   { id: "dark", label: "Dark" },
+];
+
+const WINDOW_STYLES: { id: WindowStyle; label: string }[] = [
+  { id: "redmond", label: "Buttons on the right" },
+  { id: "cupertino", label: "Traffic lights on the left" },
 ];
 </script>
 
@@ -57,6 +62,21 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
           @click="setTheme(t.id)"
         >
           {{ t.label }}
+        </button>
+      </div>
+      <p class="muted small">Window buttons</p>
+      <div class="row wrap seg" role="radiogroup" aria-label="Window buttons">
+        <button
+          v-for="s in WINDOW_STYLES"
+          :key="s.id"
+          type="button"
+          class="btn small"
+          :class="{ primary: windowStyle === s.id }"
+          role="radio"
+          :aria-checked="windowStyle === s.id"
+          @click="setWindowStyle(s.id)"
+        >
+          {{ s.label }}
         </button>
       </div>
       <p class="muted small">Saved in this browser.</p>

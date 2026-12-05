@@ -26,3 +26,15 @@ export function setTheme(choice: ThemeChoice) {
 
 query.addEventListener("change", apply);
 apply();
+
+// The windows' chrome: buttons on the right (redmond) or traffic lights on the left (cupertino).
+export type WindowStyle = "redmond" | "cupertino";
+const STYLE_KEY = "connsect.window-style";
+
+export const windowStyle = ref<WindowStyle>(localStorage.getItem(STYLE_KEY) === "cupertino" ? "cupertino" : "redmond");
+
+export function setWindowStyle(style: WindowStyle) {
+  windowStyle.value = style;
+  if (style === "redmond") localStorage.removeItem(STYLE_KEY);
+  else localStorage.setItem(STYLE_KEY, style);
+}
