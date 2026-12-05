@@ -125,6 +125,19 @@ export interface TopicStatus {
   open_proposals: { id: number; question: string; options: string[]; policy: string; votes: Record<string, string>; missing_votes: string[] }[];
   waiting_on: { who: string; what: string }[];
   recent_effects: (Effect & { seq: number; task_id: number; step_id: number })[];
+  files: SharedFile[];
+}
+
+export interface SharedFile {
+  id: number;
+  topic: string;
+  name: string;
+  size: number;
+  mime: string;
+  text: boolean;
+  sha256: string;
+  uploaded_by: string;
+  uploaded_at: string;
 }
 
 export interface MyWork {
@@ -156,12 +169,14 @@ export class ApiError extends Error {
 
 async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = { "X-Connsect": "1" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  // A file goes as the body itself; anything else as JSON.
+  const raw = body instanceof Blob;
+  if (body !== undefined) headers["Content-Type"] = raw ? "application/octet-stream" : "application/json";
   const res = await fetch(path, {
     method,
     credentials: "same-origin",
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     signal,
   });
   const text = await res.text();
@@ -245,6 +260,10 @@ export const api = {
   cancel: (id: number, reason: string) => call<Task>("POST", `/api/tasks/${id}/cancel`, { reason }),
 
   answer: (questionId: number, option: string) => call<{ answer: string }>("POST", `/api/questions/${questionId}/answer`, { option }),
+  uploadFile: (topicId: string, file: File) =>
+    call<SharedFile>("POST", `/api/topics/${q(topicId)}/files?name=${q(file.name)}`, file),
+  downloadFile: (file: { id: number; name: string }) => download(`/api/files/${file.id}`, file.name),
+  deleteFile: (fileId: number) => call<{ deleted: boolean }>("DELETE", `/api/files/${fileId}`),
   cancelQuestion: (questionId: number, reason = "") =>
     call<{ status: string }>("POST", `/api/questions/${questionId}/cancel`, { reason }),
   decide: (approvalId: number, approve: boolean, note: string) =>

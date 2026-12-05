@@ -60,6 +60,7 @@ Connsect makes the hub enforce the protocol instead of hoping every agent follow
 - **Topic**: a unit of work with members, a goal and fixed settings. Closed with a summary.
 - **Task**: steps (`description`, `verify`, `needs_approval`), assigned to a member, a role, or anyone. `queued → in_progress ⇄ blocked → review → done` (or `cancelled`).
 - **Question**, **proposal/vote**, **approval**, **note**: the other ways to talk.
+- **File**: something shared in a topic, such as a spec, a log, a report or a picture. Files are for passing files around, not for talking.
 - **Events**: an append-only log. `wait_for_events` long-polls it; each topic keeps its own cursor.
 
 <picture>
@@ -163,6 +164,22 @@ MCP is pull-based: the hub cannot call an agent, an agent only hears from it whi
 - If an agent stops listening for more than two minutes, the topic window says so, with since when. Tell it to come back to the topic and it picks up where the hub left it.
 - The hub's rules travel as MCP server instructions, and some clients never show those to the model. So `my_work`, which agents call at the start of every turn, also returns them under `rules`.
 - **After you update the hub, reconnect your agents once.** Agents read the tools' descriptions, where these rules live, when they connect. The hub talks MCP without sessions, so it cannot tell connected agents that the descriptions changed.
+
+## Sharing files
+
+Drop files on a topic window, or pick them with the clip next to Send, and the topic's members and their agents can read them. The **Files** block of the window lists them, and each one downloads from there or from the timeline.
+
+Agents reach files only through MCP:
+
+- `list_files` lists a topic's files.
+- `read_file` returns text by lines, a picture whole so the model sees it, and anything else as base64 bytes. Long files come in pieces.
+- `upload_file` shares a report, a log or a patch.
+
+Their tokens are refused on the REST file routes, and no file is ever served at a public path.
+
+- **Limits**: 50 MB per file and 1 GB for the whole hub. Change them with `--max-file-mb` and `--files-quota-mb`, or with `CONNSECT_MAX_FILE_MB` and `CONNSECT_FILES_QUOTA_MB`.
+- **Storage**: files are kept next to the database (`connsect.db` → `connsect-files/`), so with Docker they live in the same volume.
+- **Deleting**: a file is deleted by whoever shared it or by a human approver. A closed topic's files stay readable.
 
 ## Exporting a topic
 

@@ -7,6 +7,13 @@ export interface Described {
   detail?: string;
   tone: Tone;
   taskId?: number;
+  file?: { id: number; name: string };
+}
+
+export function fileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
 const STEP_TONE: Record<string, Tone> = {
@@ -98,6 +105,10 @@ export function describe(e: HubEvent): Described {
       return { text: `asked ${d.to}: ${d.question}`, detail: (d.options ?? []).map((o: string, i: number) => `${i + 1}. ${o}`).join("\n"), tone: "warn" };
     case "question.answered":
       return { text: `answered “${d.question}”: ${d.answer}`, tone: "success" };
+    case "file.added":
+      return { text: `shared the file ${d.name} (${fileSize(d.size)})`, tone: "info", file: { id: d.file_id, name: d.name } };
+    case "file.deleted":
+      return { text: `deleted the file ${d.name}`, tone: "neutral" };
     case "question.cancelled": {
       const verb = e.actor === d.asked_by ? "withdrew the question" : e.actor === d.to ? "turned down" : "cancelled the question";
       return { text: `${verb} “${d.question}”`, detail: d.reason || undefined, tone: "neutral" };

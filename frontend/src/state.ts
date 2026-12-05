@@ -22,6 +22,7 @@ export const state = reactive({
   sourceUrl: "",
   firstRun: false,
   docker: false,
+  maxFileBytes: 50 * 1024 * 1024,
 });
 
 export async function loadHealth() {
@@ -31,6 +32,7 @@ export async function loadHealth() {
     state.sourceUrl = health.source_url ?? "";
     state.firstRun = Boolean(health.first_run);
     state.docker = Boolean(health.docker);
+    state.maxFileBytes = Number(health.max_file_bytes) || state.maxFileBytes;
   } catch {
     /* keep the defaults */
   }

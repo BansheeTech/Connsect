@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
-import { api, type HubEvent, type TopicStatus } from "../api";
+import { api, type HubEvent, type SharedFile, type TopicStatus } from "../api";
 import { attempt, loadTimeline, nameOf, participant, refreshParticipants, refreshTopics, refreshWork, state, toast } from "../state";
 import { copy } from "../connect";
-import { clientLabel, clock, describe, label, mentionsIn, statusTone, time } from "../format";
+import { clientLabel, clock, describe, fileSize, label, mentionsIn, statusTone, time } from "../format";
 import { open, wm } from "../wm";
 import ParticipantPicker from "../components/ParticipantPicker.vue";
 import Avatar from "../components/Avatar.vue";
@@ -271,13 +271,97 @@ async function removeMember() {
   await attempt(refreshTopics);
 }
 
+// Files: dropped on the window or picked with the clip, shared with the topic one by one.
+const uploading = ref<string[]>([]);
+const dragging = ref(false);
+let dragDepth = 0;
+const fileInput = ref<HTMLInputElement | null>(null);
+const canShare = computed(() => !!topic.value && !closed.value);
+const maxMb = computed(() => Math.round(state.maxFileBytes / (1024 * 1024)));
+
+async function share(list: Iterable<File>) {
+  for (const f of list) {
+    if (f.size > state.maxFileBytes) {
+      toast(`${f.name} is larger than ${maxMb.value} MB`);
+      continue;
+    }
+    uploading.value.push(f.name);
+    const ok = await attempt(() => api.uploadFile(props.topicId, f));
+    uploading.value.splice(uploading.value.indexOf(f.name), 1);
+    if (ok) toast(`Shared ${f.name}`, "done");
+  }
+  await attempt(refresh);
+}
+
+const carriesFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+
+function onDragEnter(e: DragEvent) {
+  if (!canShare.value || !carriesFiles(e)) return;
+  dragDepth++;
+  dragging.value = true;
+}
+
+function onDragLeave() {
+  if (dragDepth > 0 && --dragDepth === 0) dragging.value = false;
+}
+
+function onDrop(e: DragEvent) {
+  dragDepth = 0;
+  dragging.value = false;
+  if (!canShare.value || !e.dataTransfer) return;
+  const items = [...e.dataTransfer.items].filter((i) => i.kind === "file");
+  const folders = items.filter((i) => i.webkitGetAsEntry?.()?.isDirectory).length;
+  if (folders) toast("Folders are not shared: drop the files in them, or a zip of them");
+  const picked = items.filter((i) => !i.webkitGetAsEntry?.()?.isDirectory).map((i) => i.getAsFile()).filter((f): f is File => !!f);
+  void share(picked);
+}
+
+function onPick() {
+  const input = fileInput.value;
+  if (!input?.files?.length) return;
+  void share([...input.files]);
+  input.value = "";
+}
+
+const extension = (name: string) => (name.includes(".") ? name.split(".").pop()!.slice(0, 4).toUpperCase() : "") || "FILE";
+const fileIds = computed(() => new Set((status.value?.files ?? []).map((f) => f.id)));
+const canDelete = (f: SharedFile) => me.value.can_approve || (f.uploaded_by === me.value.id && !closed.value);
+
+function onDragOver(e: DragEvent) {
+  if (!canShare.value || !carriesFiles(e) || !e.dataTransfer) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+}
+const deleting = ref<SharedFile | null>(null);
+const confirmingDelete = ref(false);
+
+function askDelete(f: SharedFile) {
+  deleting.value = f;
+  confirmingDelete.value = true;
+}
+
+async function deleteFile() {
+  const f = deleting.value;
+  if (f) await act(() => api.deleteFile(f.id));
+}
+
 watch(adding, (on) => {
   if (on) void refreshParticipants().catch(() => {});
 });
 </script>
 
 <template>
-  <div class="topic">
+  <div class="topic" @dragenter="onDragEnter" @dragover="onDragOver" @dragleave="onDragLeave" @drop.prevent="onDrop">
+    <div v-if="dragging" class="drop-overlay" aria-hidden="true">
+      <div class="drop-card">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 16V4M7 9l5-5 5 5" />
+          <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+        </svg>
+        <b>Drop to share with this topic</b>
+        <span class="muted small">Its members and their agents can read it. Up to {{ maxMb }} MB each; no secrets.</span>
+      </div>
+    </div>
     <header class="topic-head">
       <div class="grow">
         <div class="row">
@@ -317,6 +401,9 @@ watch(adding, (on) => {
                 {{ " " }}<span class="ev-text">{{ describe(e).text }}</span>
                 <template v-if="describe(e).taskId">
                   {{ " " }}<button class="link small" @click="open.task(describe(e).taskId!)">Open task</button>
+                </template>
+                <template v-if="describe(e).file && fileIds.has(describe(e).file!.id)">
+                  {{ " " }}<button class="link small" @click="attempt(() => api.downloadFile(describe(e).file!))">Download</button>
                 </template>
                 <div v-if="describe(e).detail && LONG_TEXT_EVENTS.has(e.type)" class="detail">
                   <ClampedText :text="describe(e).detail!" :title="e.type === 'topic.opened' ? 'Goal' : 'Close summary'" :lines="2" :owner-id="props._windowId" />
@@ -388,6 +475,19 @@ watch(adding, (on) => {
             @keyup.right="trackMention"
             @blur="mention = null"
           />
+          <p v-if="uploading.length" class="composer-uploading muted small" role="status">Sharing {{ uploading.join(", ") }}…</p>
+          <input ref="fileInput" type="file" multiple hidden @change="onPick" />
+          <button
+            type="button"
+            class="btn ghost composer-attach"
+            :title="`Share a file with this topic (up to ${maxMb} MB)`"
+            aria-label="Share a file"
+            @click="fileInput?.click()"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" />
+            </svg>
+          </button>
           <button class="btn primary" :disabled="sending || !draft.trim()">Send</button>
         </form>
         <div v-else class="closed-banner">
@@ -479,6 +579,31 @@ watch(adding, (on) => {
               </span>
             </span>
           </button>
+        </section>
+
+        <section class="block">
+          <div class="row between">
+            <h4>Files</h4>
+            <button v-if="canShare" class="link small" @click="fileInput?.click()">Share a file</button>
+          </div>
+          <p v-if="!status.files.length" class="muted small">{{ canShare ? "Drop files on this window to share them with its members and their agents." : "No files were shared." }}</p>
+          <div v-for="f in status.files" :key="f.id" class="file-row small">
+            <span class="file-glyph" aria-hidden="true">{{ extension(f.name) }}</span>
+            <span class="grow">
+              <button class="link file-name ellipsis" :title="`Download ${f.name}`" @click="attempt(() => api.downloadFile(f))">{{ f.name }}</button>
+              <span class="muted block-line ellipsis">{{ fileSize(f.size) }} · {{ nameOf(f.uploaded_by, true) }} · {{ time(f.uploaded_at) }}</span>
+            </span>
+            <button v-if="canDelete(f)" class="link small remove" :title="`Delete ${f.name}`" @click="askDelete(f)">delete</button>
+          </div>
+          <ConfirmDialog
+            v-model:visible="confirmingDelete"
+            :title="`Delete ${deleting?.name ?? ''}`"
+            :message="`${deleting?.name ?? ''} is removed from this topic for everyone, and its agents can no longer read it. This cannot be undone.`"
+            confirm-label="Delete"
+            danger
+            :owner-id="props._windowId"
+            @confirm="deleteFile"
+          />
         </section>
 
         <section class="block">

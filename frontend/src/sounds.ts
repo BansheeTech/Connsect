@@ -12,7 +12,7 @@ export const SOUND_KINDS: { id: SoundKind; label: string; hint: string }[] = [
   { id: "answer", label: "Answers", hint: "Someone answers a question or casts a vote." },
   { id: "warning", label: "Warnings", hint: "An agent goes silent, a task is sent back or drops its claim, a topic runs out of time." },
   { id: "done", label: "Done", hint: "A task is accepted, a vote is decided, a topic is closed." },
-  { id: "note", label: "Notes", hint: "Every new note in your topics." },
+  { id: "note", label: "Notes and files", hint: "Every new note or shared file in your topics." },
 ];
 
 // When several events arrive together, one cue plays: the one that most needs you.
@@ -163,6 +163,7 @@ function kindOf(e: HubEvent, me: Participant): SoundKind | null {
     case "topic.closed":
       return "done";
     case "note":
+    case "file.added":
       return "note";
     default:
       return null;
