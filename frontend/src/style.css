@@ -404,10 +404,38 @@ textarea.input {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
   padding: 12px 14px;
   border: 1px solid var(--rule);
   border-radius: 12px;
   background: var(--paper-raised);
+  overflow-wrap: anywhere;
+}
+.card > * {
+  min-width: 0;
+}
+/* An answer to pick: one line cut with an ellipsis, or, with .wraps, the whole text on as many lines
+   as it needs. Either way it never grows wider than its card. */
+.btn.option {
+  max-width: 100%;
+  min-width: 0;
+}
+.btn.option > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.btn.option.wraps {
+  height: auto;
+  min-height: 30px;
+  padding: 6px 12px;
+  justify-content: flex-start;
+  text-align: left;
+  line-height: 1.35;
+  white-space: normal;
+}
+.btn.option.wraps > span {
+  overflow: visible;
 }
 .task-summary {
   white-space: pre-line;
@@ -897,6 +925,18 @@ textarea.input {
   display: flex;
   flex-direction: column;
   gap: 22px;
+  overflow-x: hidden;
+}
+.side > .block {
+  min-width: 0;
+}
+/* Long questions take three lines in the side column; the whole text is one click away. */
+.clamp-3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
 }
 .steps {
   display: flex;

@@ -88,7 +88,7 @@ function titleOf(topicId: string): string {
         </div>
         <p>{{ q.question }}</p>
         <div class="row wrap">
-          <button v-for="o in q.options" :key="o" class="btn" @click="act(() => api.answer(q.id, o))">{{ o }}</button>
+          <button v-for="o in q.options" :key="o" class="btn option wraps" @click="act(() => api.answer(q.id, o))"><span>{{ o }}</span></button>
         </div>
       </article>
     </section>
@@ -99,7 +99,7 @@ function titleOf(topicId: string): string {
         <p class="muted small">{{ titleOf(p.topic) }}</p>
         <p class="card-title">{{ p.question }}</p>
         <div class="row wrap">
-          <button v-for="o in p.options" :key="o" class="btn" @click="act(() => api.vote(p.id, o))">{{ o }}</button>
+          <button v-for="o in p.options" :key="o" class="btn option wraps" @click="act(() => api.vote(p.id, o))"><span>{{ o }}</span></button>
         </div>
       </article>
     </section>

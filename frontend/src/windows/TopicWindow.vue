@@ -401,21 +401,21 @@ watch(adding, (on) => {
           <h4>Questions</h4>
           <article v-for="q in status.open_questions" :key="q.id" class="card">
             <p class="card-head small"><Avatar :id="q.from" :size="20" /><span><b>{{ nameOf(q.from) }}</b> asks {{ q.to === me.id ? "you" : nameOf(q.to) }}</span></p>
-            <p class="small">{{ q.question }}</p>
+            <p class="small clamp-3">{{ q.question }}</p>
             <div v-if="q.to === me.id" class="row wrap">
-              <button v-for="o in q.options" :key="o" class="btn small" @click="act(() => api.answer(q.id, o))">{{ o }}</button>
+              <button v-for="o in q.options" :key="o" class="btn small option" :title="o" @click="act(() => api.answer(q.id, o))"><span>{{ o }}</span></button>
             </div>
-            <p v-else class="muted small">{{ q.options.join(" · ") }}</p>
+            <p v-else class="muted small clamp-3">{{ q.options.join(" · ") }}</p>
           </article>
         </section>
 
         <section v-if="status.open_proposals.length" class="block">
           <h4>Proposals</h4>
           <article v-for="p in status.open_proposals" :key="p.id" class="card">
-            <p class="small">{{ p.question }} <span class="muted">({{ p.policy }})</span></p>
-            <p v-for="(o, who) in p.votes" :key="who" class="card-head small"><Avatar :id="String(who)" :size="18" :presence="false" /><span class="muted">{{ o }}</span></p>
+            <p class="small clamp-3">{{ p.question }} <span class="muted">({{ p.policy }})</span></p>
+            <p v-for="(o, who) in p.votes" :key="who" class="card-head small"><Avatar :id="String(who)" :size="18" :presence="false" /><span class="muted ellipsis" :title="o">{{ o }}</span></p>
             <div v-if="canVote(p)" class="row wrap">
-              <button v-for="o in p.options" :key="o" class="btn small" @click="act(() => api.vote(p.id, o))">{{ o }}</button>
+              <button v-for="o in p.options" :key="o" class="btn small option" :title="o" @click="act(() => api.vote(p.id, o))"><span>{{ o }}</span></button>
             </div>
             <p v-else-if="p.missing_votes.length" class="muted small">Waiting for {{ p.missing_votes.map((id) => nameOf(id)).join(", ") }}</p>
           </article>
