@@ -118,6 +118,29 @@ async function toggleWarn() {
   }
 }
 
+// The header folds to one line (title, status and buttons) to leave the room to the conversation.
+// The choice holds for every topic window in this browser.
+const HEAD_KEY = "connsect.head-folded";
+const headFolded = ref(localStorage.getItem(HEAD_KEY) === "1");
+const headEl = ref<HTMLElement | null>(null);
+
+async function toggleHead() {
+  const el = headEl.value;
+  const from = el?.offsetHeight ?? 0;
+  headFolded.value = !headFolded.value;
+  if (headFolded.value) localStorage.setItem(HEAD_KEY, "1");
+  else localStorage.removeItem(HEAD_KEY);
+  if (!el || reducedMotion.matches) return;
+  await nextTick();
+  // Clipped only while it moves: the rest of the time its menu has to reach over the conversation.
+  el.style.overflow = "hidden";
+  const motion = el.animate([{ height: `${from}px` }, { height: `${el.offsetHeight}px` }], {
+    duration: 220,
+    easing: "cubic-bezier(0.2, 0, 0, 1)",
+  });
+  motion.onfinish = motion.oncancel = () => (el.style.overflow = "");
+}
+
 watch(
   () => state.version[props.topicId],
   () => {
@@ -487,15 +510,15 @@ watch(adding, (on) => {
         <span class="muted small">Its members and their agents can read it. Up to {{ maxMb }} MB each; no secrets.</span>
       </div>
     </div>
-    <header class="topic-head">
+    <header ref="headEl" class="topic-head" :class="{ folded: headFolded }">
       <div class="grow">
-        <div class="row">
-          <h2>{{ topic?.title ?? topicId }}</h2>
+        <div class="row head-title">
+          <h2 :title="topic?.title ?? topicId">{{ topic?.title ?? topicId }}</h2>
           <span v-if="topic" class="chip" :class="statusTone(topic.status)">{{ topic.status }}</span>
         </div>
-        <ClampedText v-if="topic?.goal" class="muted" :text="topic.goal" title="Goal" :owner-id="props._windowId" />
+        <ClampedText v-if="topic?.goal && !headFolded" class="muted" :text="topic.goal" title="Goal" :owner-id="props._windowId" />
       </div>
-      <AvatarStack v-if="members.length" :ids="members" :size="26" :max="6" />
+      <AvatarStack v-if="members.length && !headFolded" :ids="members" :size="26" :max="6" />
       <div class="row head-actions">
         <template v-if="!closed">
           <button class="btn head-action" @click="open.newTask(topicId)">New task</button>
@@ -528,6 +551,18 @@ watch(adding, (on) => {
         </template>
         <button class="btn side-toggle" :aria-expanded="sideOpen" title="Tasks, files, members and what needs you" @click="sideOpen = true">
           Details<span v-if="needsYou" class="badge">{{ needsYou }}</span>
+        </button>
+        <button
+          type="button"
+          class="head-fold"
+          :aria-expanded="!headFolded"
+          :title="headFolded ? 'Show the goal and the members' : 'Fold the header to one line'"
+          @click="toggleHead"
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M2 6h8" />
+            <path class="head-fold-bar" d="M6 2v8" />
+          </svg>
         </button>
       </div>
     </header>

@@ -714,6 +714,53 @@ textarea.input {
 .head-more {
   display: none;
 }
+/* Folding the header: the same − / + as the listening warning, at the end of the buttons. */
+.head-fold {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    scale 0.1s ease;
+}
+.head-fold:hover,
+.head-fold:focus-visible {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.head-fold:active {
+  scale: 0.88;
+}
+.head-fold-bar {
+  transform-box: fill-box;
+  transform-origin: center;
+  rotate: 90deg;
+  transition: rotate 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+.topic-head.folded .head-fold-bar {
+  rotate: 0deg;
+}
+/* The title line is as tall as the buttons, so folding takes away what is under it and nothing else:
+   the title and its status keep their size and their place in both states. */
+.head-title {
+  min-width: 0;
+  min-height: 30px;
+}
+.head-title h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .head-more-btn {
   width: 32px;
   padding: 0;
@@ -2129,6 +2176,13 @@ a.btn {
   }
   .head-action {
     display: none;
+  }
+  /* Folded on a phone, the title shares its line with the menu and Details. */
+  .topic-head.folded {
+    flex-wrap: nowrap;
+  }
+  .topic-head.folded > .grow {
+    flex: 1 1 0;
   }
   .head-more {
     display: block;
