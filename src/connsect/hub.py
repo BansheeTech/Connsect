@@ -411,6 +411,13 @@ class Hub:
                 (client, participant_id, client),
             )
 
+    def token_participant_id(self, token: str | None) -> str | None:
+        """Whose token this is, without counting as a heartbeat: for checks made before any call."""
+        if not token:
+            return None
+        row = self.db.execute("SELECT id FROM participants WHERE token_hash = ?", (hash_token(token),)).fetchone()
+        return row["id"] if row else None
+
     def authenticate(self, token: str | None) -> Participant:
         """Every authenticated call counts as a heartbeat."""
         if not token:

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from starlette.routing import Route
 
 from . import DEFAULT_SOURCE_URL, __version__, export, files
-from .hub import SWEEP_EVERY_S, Forbidden, Hub, HubError, Participant, TooLarge, hash_token
+from .hub import SWEEP_EVERY_S, Forbidden, Hub, HubError, Participant, TooLarge
 from .instructions import AGENT_INSTRUCTIONS
 from .mcp_server import bearer, build_mcp
 from .models import Kind, ProposalPolicy, StepSpec, StepUpdate, TopicSettings
@@ -178,8 +178,58 @@ def _client_info(message: Any) -> dict[str, Any] | None:
     return info if isinstance(info, dict) else None
 
 
+PARTICIPANT_SCOPE_KEY = "connsect.participant_id"
+
+
+class BearerGate:
+    """Turns away MCP requests without a valid token before they reach the MCP app: a client with a
+    missing or wrong token sees a 401 at once instead of a working handshake whose every call fails,
+    and nobody without one opens streams or reads the handshake. The check reads the token only and
+    counts as no heartbeat; each tool still authenticates its call. OPTIONS passes: browsers never
+    send credentials on a preflight, and the MCP app answers it as before."""
+
+    def __init__(self, app: Any, hub: Hub) -> None:
+        self.app = app
+        self.hub = hub
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http" or scope["method"] == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+        sent = [v.decode("latin-1") for k, v in scope.get("headers", []) if k.lower() == b"authorization"]
+        # Two Authorization headers are malformed, and the gate and the tools could each read a different
+        # one: the handshake would pass under one identity and the calls run under another.
+        if len(sent) > 1:
+            await self._refuse(send, "more than one Authorization header", bad=True)
+            return
+        token = bearer({"authorization": sent[0] if sent else ""})
+        participant_id = self.hub.token_participant_id(token)
+        if participant_id is None:
+            await self._refuse(send, "invalid token" if token else "missing bearer token", bad=bool(token))
+            return
+        scope[PARTICIPANT_SCOPE_KEY] = participant_id
+        await self.app(scope, receive, send)
+
+    @staticmethod
+    async def _refuse(send: Any, description: str, *, bad: bool) -> None:
+        # RFC 6750: no error code when no credentials came, invalid_token when they are wrong.
+        challenge = 'Bearer realm="connsect"' + (', error="invalid_token"' if bad else "")
+        body = json.dumps({"error": "invalid_token", "error_description": description}).encode()
+        await send({
+            "type": "http.response.start",
+            "status": 401,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+                (b"www-authenticate", challenge.encode()),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body})
+
+
 class ClientInfoRecorder:
-    """Records which MCP client an agent uses, then hands the untouched body to the MCP app."""
+    """Records which MCP client an agent uses, then hands the untouched body to the MCP app. Runs
+    behind BearerGate, which leaves the token's owner in the scope."""
 
     def __init__(self, app: Any, hub: Hub) -> None:
         self.app = app
@@ -218,20 +268,13 @@ class ClientInfoRecorder:
             payload = json.loads(body)
         except ValueError:
             return
-        for message in payload if isinstance(payload, list) else [payload]:
-            info = _client_info(message)
-            if not info:
-                continue
-            headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
-            token = bearer(headers)
-            row = self.hub.db.execute(
-                "SELECT id FROM participants WHERE token_hash = ?", (hash_token(token),)
-            ).fetchone() if token else None
-            if row:
-                name = str(info.get("title") or info.get("name") or "").strip()
-                version = str(info.get("version") or "").strip()
-                self.hub.record_client(row["id"], f"{name} {version}".strip())
-            return
+        # MCP has no batches since 2025-06-18 and the app turns them away, so they name no client either.
+        info = _client_info(payload)
+        participant_id = scope.get(PARTICIPANT_SCOPE_KEY)
+        if info and participant_id:
+            name = str(info.get("title") or info.get("name") or "").strip()
+            version = str(info.get("version") or "").strip()
+            self.hub.record_client(participant_id, f"{name} {version}".strip())
 
 
 def create_app(
@@ -511,7 +554,8 @@ def create_app(
     # A plain route, not a mount: a mount would redirect /mcp to /mcp/.
     for route in mcp_app.routes:
         if isinstance(route, Route):
-            app.router.routes.append(Route(route.path, endpoint=ClientInfoRecorder(route.app, hub), methods=route.methods))
+            endpoint = BearerGate(ClientInfoRecorder(route.app, hub), hub)
+            app.router.routes.append(Route(route.path, endpoint=endpoint, methods=route.methods))
         else:
             app.router.routes.append(route)
 

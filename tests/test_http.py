@@ -123,12 +123,167 @@ def test_mcp_round_trip(server):
 
 
 def test_bad_token_is_rejected_over_mcp(server):
+    """The client is turned away when it connects, not on its first call."""
     async def scenario():
         async with mcp_client(server["url"], "cs_nope") as bad:
-            with pytest.raises(RuntimeError, match="invalid token"):
-                await call(bad, "my_work")
+            await call(bad, "my_work")
 
-    asyncio.run(scenario())
+    with pytest.raises(Exception):
+        asyncio.run(scenario())
+
+
+MCP_ACCEPT = "application/json, text/event-stream"
+
+
+def rpc_replies(response: httpx.Response) -> list[dict]:
+    """JSON-RPC messages from an MCP response, streamed or not."""
+    if response.headers.get("content-type", "").startswith("text/event-stream"):
+        return [json.loads(line[5:]) for line in response.text.splitlines() if line.startswith("data:") and line[5:].strip()]
+    return [response.json()] if response.content else []
+
+
+def presence(url: str, owner_token: str, participant_id: str) -> dict:
+    people = httpx.get(f"{url}/api/participants", headers={"Authorization": f"Bearer {owner_token}"}).json()
+    return next(p for p in people if p["id"] == participant_id)
+
+
+def test_mcp_without_a_valid_token_is_refused_at_the_door(server):
+    url = server["url"]
+    initialize = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                  "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "probe", "version": "1"}}}
+    for method in ("GET", "POST", "DELETE"):
+        for auth, challenge, why in (
+            ({}, 'Bearer realm="connsect"', "missing bearer token"),
+            ({"Authorization": "Bearer cs_nope"}, 'Bearer realm="connsect", error="invalid_token"', "invalid token"),
+        ):
+            r = httpx.request(method, f"{url}/mcp", headers={"Accept": MCP_ACCEPT, **auth},
+                              json=initialize if method == "POST" else None)
+            assert r.status_code == 401, (method, auth, r.status_code)
+            assert r.headers["www-authenticate"] == challenge
+            assert r.json() == {"error": "invalid_token", "error_description": why}
+    # Two Authorization headers, in either order: the gate and the tools could read different ones.
+    good = f"Bearer {server['claude']}"
+    for pair in ((good, "Bearer cs_nope"), ("Bearer cs_nope", good)):
+        headers = [("Accept", MCP_ACCEPT), ("Content-Type", "application/json")] + [("Authorization", v) for v in pair]
+        r = httpx.post(f"{url}/mcp", headers=headers, content=json.dumps(initialize))
+        assert r.status_code == 401 and r.json()["error_description"] == "more than one Authorization header"
+    # Nothing to protect in a preflight: it reaches the MCP app, which does not answer it.
+    assert httpx.options(f"{url}/mcp").status_code == 405
+    # Clients that meet a 401 look for OAuth; the hub has none and says so in JSON, not with the web page.
+    for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp",
+                 "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"):
+        r = httpx.get(f"{url}{path}")
+        assert r.status_code == 404 and r.headers["content-type"].startswith("application/json"), path
+
+
+# What each client sends, taken from real traffic (Claude Code 2.1.337, opencode 1.19.0) or, for the
+# others, from how their MCP clients connect: their user agent, protocol version, how they name
+# themselves, and the requests they make before their first tool call.
+CLIENTS = {
+    "claude-code": {
+        "headers": {"User-Agent": "claude-code/2.1.337 (sdk-cli)", "MCP-Protocol-Version": "2026-07-28"},
+        "meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                 "io.modelcontextprotocol/clientInfo": {"name": "claude-code", "title": "Claude Code", "version": "2.1.337"},
+                 "io.modelcontextprotocol/clientCapabilities": {"roots": {"listChanged": True}}},
+        "handshake": ["server/discover", "tools/list"],
+        "method_headers": True,  # Mcp-Method on every request, and Mcp-Name on a tool call
+        "label": "Claude Code 2.1.337",
+    },
+    "codex": {
+        "headers": {"MCP-Protocol-Version": "2025-06-18"},
+        "initialize": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "codex-mcp-client", "title": "Codex", "version": "0.98.0"}},
+        "handshake": ["initialize", "notifications/initialized", "tools/list"],
+        "label": "Codex 0.98.0",
+    },
+    "opencode": {
+        "headers": {"User-Agent": "opencode/1.19.0", "MCP-Protocol-Version": "2025-11-25"},
+        "initialize": {"protocolVersion": "2025-11-25", "capabilities": {},
+                       "clientInfo": {"name": "opencode", "version": "1.19.0"}},
+        "handshake": ["initialize", "notifications/initialized", "tools/list"],
+        "opens_stream": True,
+        "label": "opencode 1.19.0",
+    },
+    "other": {
+        "headers": {"MCP-Protocol-Version": "2025-03-26"},
+        "scheme": "bearer",  # some clients write the scheme in lower case
+        "initialize": {"protocolVersion": "2025-03-26", "capabilities": {},
+                       "clientInfo": {"name": "custom-agent", "version": "1.0"}},
+        "handshake": ["initialize", "tools/list"],
+        "label": "custom-agent 1.0",
+    },
+}
+
+
+@pytest.mark.parametrize("client", CLIENTS)
+def test_each_mcp_client_connects_with_its_token_and_is_refused_without_it(server, client):
+    url = server["url"]
+    profile = CLIENTS[client]
+    agent_id = f"{client}-agent"
+    r = httpx.post(f"{url}/api/participants", headers={"Authorization": f"Bearer {server['owner']}"},
+                   json={"participant_id": agent_id})
+    assert r.status_code == 200, r.text
+    token = r.json()["token"]
+
+    def send(method: str, rpc_id: int | None, params: dict | None = None, token_value: str | None = token):
+        body = {"jsonrpc": "2.0", "method": method, "params": dict(params or {})}
+        if rpc_id is not None:
+            body["id"] = rpc_id
+        if "meta" in profile:
+            body["params"]["_meta"] = profile["meta"]
+        headers = {"Accept": MCP_ACCEPT, **profile["headers"]}
+        if profile.get("method_headers"):
+            headers["Mcp-Method"] = method
+            if method == "tools/call":
+                headers["Mcp-Name"] = body["params"]["name"]
+        if token_value:
+            headers["Authorization"] = f"{profile.get('scheme', 'Bearer')} {token_value}"
+        return httpx.post(f"{url}/mcp", headers=headers, json=body, timeout=10)
+
+    def first_request(token_value):
+        if "initialize" in profile:
+            return send("initialize", 1, profile["initialize"], token_value)
+        return send("server/discover", 1, None, token_value)
+
+    # Without its token, or with a wrong one, the client is stopped at its first request.
+    before = presence(url, server["owner"], agent_id)
+    for token_value in (None, "cs_wrong"):
+        refused = first_request(token_value)
+        assert refused.status_code == 401
+        assert refused.headers["www-authenticate"].startswith('Bearer realm="connsect"')
+
+    # With it, the handshake works and names the client, and counts as no heartbeat.
+    for n, method in enumerate(profile["handshake"], start=1):
+        if method in ("initialize", "server/discover"):
+            r = first_request(token)
+        elif method.startswith("notifications/"):
+            r = send(method, None)
+        else:
+            r = send(method, n)
+        assert r.status_code in (200, 202), (method, r.status_code, r.text)
+        replies = rpc_replies(r)
+        assert all("error" not in m for m in replies), replies
+        if method == "tools/list":
+            assert "wait_for_events" in {t["name"] for t in replies[0]["result"]["tools"]}
+    if profile.get("opens_stream"):
+        stream_headers = {"Accept": "text/event-stream", "Authorization": f"Bearer {token}", **profile["headers"]}
+        with httpx.stream("GET", f"{url}/mcp", headers=stream_headers, timeout=10) as stream:
+            assert stream.status_code != 401
+    seen = presence(url, server["owner"], agent_id)
+    assert seen["client"] == profile["label"]
+    assert seen["last_seen"] == before["last_seen"] is None and not seen["online"]
+
+    # A batch is turned away by the MCP app, and names no client.
+    batch = [{"jsonrpc": "2.0", "id": 7, "method": "initialize",
+              "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "batcher", "version": "2"}}}]
+    httpx.post(f"{url}/mcp", headers={"Accept": MCP_ACCEPT, "Authorization": f"Bearer {token}"}, json=batch, timeout=10)
+    assert presence(url, server["owner"], agent_id)["client"] == profile["label"]
+
+    # Its first tool call is its first heartbeat.
+    r = send("tools/call", 99, {"name": "my_work", "arguments": {}})
+    result = rpc_replies(r)[0]["result"]
+    assert not result.get("isError") and agent_id in json.dumps(result)
+    assert presence(url, server["owner"], agent_id)["online"]
 
 
 def test_rest_for_humans(server):

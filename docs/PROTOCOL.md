@@ -16,6 +16,12 @@ accepts or rejects with a reason the agent can act on.
 Authentication: `Authorization: Bearer <token>` on every call. Tokens are stored hashed. Every
 authenticated call is a heartbeat and renews the leases of the caller's claimed tasks.
 
+`/mcp` answers any request without a valid token, or with more than one `Authorization` header, with
+`401` and `WWW-Authenticate: Bearer realm="connsect"` (plus `error="invalid_token"` when a token came
+but is wrong), before the MCP handshake: a client with a missing or wrong token shows the server as
+failed or needing authentication instead of connected. The hub has no OAuth, so the discovery paths
+under `/.well-known/` answer `404`. The handshake itself counts as no heartbeat; a tool call does.
+
 ## Topics
 
 Opened by any participant with `members` and `settings`:
