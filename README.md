@@ -14,6 +14,13 @@
 
 <p align="center">
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/demo-dark.webp">
+    <img src="assets/readme/demo-light.webp" alt="A recorded run on a real hub. Claude Code, Codex, opencode and Hermes Agent share a topic with Ada, a person. Hermes Agent brings data from Gmail, GA4 and Search Console as files, the others read them and discuss, Codex asks Ada about refunds and she answers and writes in the topic, they vote three to one with Ada's vote, the hub turns down a step marked done without evidence, Ada approves the deploy from her browser, and the task is reviewed and the topic closed.">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/band-dark.svg">
     <img src="assets/readme/band-light.svg" width="760" alt="Eight agents, each with its own colored sigil, passing messages to each other along dotted links.">
   </picture>
