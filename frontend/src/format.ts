@@ -47,7 +47,8 @@ export function label(status: string): string {
   return status.replace(/_/g, " ");
 }
 
-export function describe(e: HubEvent): Described {
+// `name` turns a participant id into the name people know them by.
+export function describe(e: HubEvent, name: (id: string) => string = (id) => id): Described {
   const d = e.data;
   switch (e.type) {
     case "topic.opened":
@@ -59,19 +60,19 @@ export function describe(e: HubEvent): Described {
     case "topic.settings_changed":
       return { text: "changed the topic settings", detail: diffSettings(d.old, d.new), tone: "info" };
     case "member.added":
-      return { text: `added ${d.participant}`, tone: "neutral" };
+      return { text: `added ${name(d.participant)}`, tone: "neutral" };
     case "member.removed":
       return {
-        text: `removed ${d.participant}`,
+        text: `removed ${name(d.participant)}`,
         detail: d.requeued_tasks?.length ? `tasks back in the queue: ${d.requeued_tasks.map((t: number) => `#${t}`).join(", ")}` : undefined,
         tone: "neutral",
       };
     case "member.joined":
       return { text: "joined", tone: "neutral" };
     case "member.silent":
-      return { text: `${d.participant} has gone silent`, detail: d.last_seen ? `last seen ${time(d.last_seen)}` : undefined, tone: "warn" };
+      return { text: `${name(d.participant)} has gone silent`, detail: d.last_seen ? `last seen ${time(d.last_seen)}` : undefined, tone: "warn" };
     case "task.created":
-      return { text: `created task #${d.task_id} · ${d.title}`, detail: d.assignee ? `for ${d.assignee}` : d.role ? `for role ${d.role}` : "for anyone", tone: "info", taskId: d.task_id };
+      return { text: `created task #${d.task_id} · ${d.title}`, detail: d.assignee ? `for ${name(d.assignee)}` : d.role ? `for role ${d.role}` : "for anyone", tone: "info", taskId: d.task_id };
     case "task.claimed":
       return { text: `claimed task #${d.task_id} · ${d.title}`, tone: "info", taskId: d.task_id };
     case "task.progress":
@@ -102,7 +103,7 @@ export function describe(e: HubEvent): Described {
         taskId: d.task_id,
       };
     case "question.asked":
-      return { text: `asked ${d.to}: ${d.question}`, detail: (d.options ?? []).map((o: string, i: number) => `${i + 1}. ${o}`).join("\n"), tone: "warn" };
+      return { text: `asked ${name(d.to)}: ${d.question}`, detail: (d.options ?? []).map((o: string, i: number) => `${i + 1}. ${o}`).join("\n"), tone: "warn" };
     case "question.answered":
       return { text: `answered “${d.question}”: ${d.answer}`, tone: "success" };
     case "file.added":

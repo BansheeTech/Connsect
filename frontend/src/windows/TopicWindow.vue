@@ -583,21 +583,21 @@ watch(adding, (on) => {
                 <p class="note-text" :class="kindOf(e.actor) === 'human' ? 'voice-human' : 'voice-agent'">{{ e.data.text }}</p>
               </div>
             </li>
-            <li v-else class="ev-sys" :class="describe(e).tone">
+            <li v-else class="ev-sys" :class="describe(e, nameOf).tone">
               <div class="ev-mark"><Avatar :id="e.actor" :size="18" :presence="false" /></div>
               <div>
                 <span v-if="e.actor !== 'hub'" class="actor">{{ nameOf(e.actor) }}</span>
-                {{ " " }}<span class="ev-text">{{ describe(e).text }}</span>
-                <template v-if="describe(e).taskId">
-                  {{ " " }}<button class="link small" @click="open.task(describe(e).taskId!)">Open task</button>
+                {{ " " }}<span class="ev-text">{{ describe(e, nameOf).text }}</span>
+                <template v-if="describe(e, nameOf).taskId">
+                  {{ " " }}<button class="link small" @click="open.task(describe(e, nameOf).taskId!)">Open task</button>
                 </template>
-                <template v-if="describe(e).file && fileIds.has(describe(e).file!.id)">
-                  {{ " " }}<button class="link small" @click="attempt(() => api.downloadFile(describe(e).file!))">Download</button>
+                <template v-if="describe(e, nameOf).file && fileIds.has(describe(e, nameOf).file!.id)">
+                  {{ " " }}<button class="link small" @click="attempt(() => api.downloadFile(describe(e, nameOf).file!))">Download</button>
                 </template>
-                <div v-if="describe(e).detail && LONG_TEXT_EVENTS.has(e.type)" class="detail">
-                  <ClampedText :text="describe(e).detail!" :title="e.type === 'topic.opened' ? 'Goal' : 'Close summary'" :lines="2" :owner-id="props._windowId" />
+                <div v-if="describe(e, nameOf).detail && LONG_TEXT_EVENTS.has(e.type)" class="detail">
+                  <ClampedText :text="describe(e, nameOf).detail!" :title="e.type === 'topic.opened' ? 'Goal' : 'Close summary'" :lines="2" :owner-id="props._windowId" />
                 </div>
-                <pre v-else-if="describe(e).detail" class="detail">{{ describe(e).detail }}</pre>
+                <pre v-else-if="describe(e, nameOf).detail" class="detail">{{ describe(e, nameOf).detail }}</pre>
               </div>
               <time class="ev-time" :title="e.at">{{ clock(e.at) }}</time>
             </li>
