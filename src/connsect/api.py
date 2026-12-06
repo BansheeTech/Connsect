@@ -252,8 +252,10 @@ def create_app(
         )
     # upload_file sends a whole file in one call, base64-encoded: a third larger than the file itself.
     mcp_body = max(DEFAULT_MAX_REQUEST_BODY_SIZE, hub.max_file_bytes * 4 // 3 + files.MB)
+    # Responses are streams rather than one JSON body: a long wait_for_events sends pings and progress
+    # through it, so proxies and clients do not cut it as an idle request.
     mcp_app = mcp.streamable_http_app(
-        streamable_http_path="/mcp", stateless_http=True, json_response=True, host=host, transport_security=security,
+        streamable_http_path="/mcp", stateless_http=True, json_response=False, host=host, transport_security=security,
         max_request_body_size=mcp_body,
     )
 

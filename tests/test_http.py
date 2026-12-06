@@ -309,6 +309,34 @@ def test_a_waiting_agent_hears_another_agents_note_at_once(server):
     assert took < 3, f"the wait ended after {took:.1f} s instead of at the note"
 
 
+def test_waits_grow_while_nothing_happens_and_start_over_after(server, monkeypatch):
+    """Each empty wait costs the agent a model turn: the hub lengthens them, and any call resets them."""
+    monkeypatch.setattr("connsect.mcp_server.WAIT_STEPS", (0.3, 0.6, 0.9))
+
+    async def scenario():
+        async with mcp_client(server["url"], server["claude"]) as claude:
+            await call(claude, "wait_for_events", timeout_s=0)  # what earlier tests left for it
+            await call(claude, "my_work")
+            took = []
+            for _ in range(4):
+                started = time.monotonic()
+                assert (await call(claude, "wait_for_events"))["timed_out"]
+                took.append(time.monotonic() - started)
+            await call(claude, "wait_for_events", timeout_s=0)  # a check of its own moves no step
+            started = time.monotonic()
+            await call(claude, "wait_for_events")
+            took.append(time.monotonic() - started)
+            await call(claude, "my_work")  # the agent acts: back to the first step
+            started = time.monotonic()
+            await call(claude, "wait_for_events")
+            took.append(time.monotonic() - started)
+            return took
+
+    took = asyncio.run(scenario())
+    expected = [0.3, 0.6, 0.9, 0.9, 0.9, 0.3]
+    assert all(e - 0.05 < t < e + 0.25 for t, e in zip(took, expected)), [round(t, 2) for t in took]
+
+
 def test_fastapi_telemetry_is_off(tmp_path):
     # FastAPI turns OpenTelemetry on by default; a mismatched opentelemetry-api then fails every request.
     app = create_app(Hub(str(tmp_path / "hub.db")))

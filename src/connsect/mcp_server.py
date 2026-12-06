@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import base64
+import contextlib
 import json
 from typing import Annotated, Any, Literal
 
@@ -15,7 +17,17 @@ from .instructions import AGENT_INSTRUCTIONS
 from .models import ProposalPolicy, StepSpec, StepUpdate, TopicSettings
 
 
-MCP_WAIT_S = 50
+# How long a wait lasts. Every wait that comes back empty costs the agent a model turn, which reads its
+# whole conversation again, so the wait grows while nothing happens and goes back to the first step as
+# soon as something does. A wait returns the moment an event arrives: a longer one delays nothing.
+WAIT_STEPS = (50, 75, 110, 165, 180)
+# While a wait runs the response is a stream that sends a ping every 15 s, so proxies do not take it for
+# an idle connection; clients that ask for progress also get it at this pace.
+PROGRESS_EVERY_S = 15
+# A wait the client or a proxy cuts before its time tells how long that agent's connection holds; later
+# waits stay this much under it. One cut sooner than this after the start is the user stopping the agent.
+CUT_MARGIN_S = 10
+CUT_MIN_S = 30
 # Agents decide whether to end their turn from the last result they read, not from the tool
 # description, so every result an agent gets while a topic keeps it listening says what comes next.
 # Agents take being a member for listening and end their turn with a reply in their chat, believing
@@ -54,12 +66,19 @@ def bearer(headers: Any) -> str | None:
 
 def build_mcp(hub: Hub) -> MCPServer:
     mcp = MCPServer(name="connsect", version=__version__, instructions=AGENT_INSTRUCTIONS)
+    # Per agent: the step its next wait takes, and how long its connection held when a wait was cut.
+    # Both live in memory: after a restart every agent starts again from the first step.
+    idle_step: dict[str, int] = {}
+    holds_s: dict[str, float] = {}
 
-    def me(ctx: Context) -> Participant:
+    def me(ctx: Context, *, waiting: bool = False) -> Participant:
         try:
-            return hub.authenticate(bearer(ctx.headers))
+            p = hub.authenticate(bearer(ctx.headers))
         except HubError as exc:
             raise ToolError(str(exc)) from exc
+        if not waiting:
+            idle_step.pop(p.id, None)  # the agent is working: its next wait starts short again
+        return p
 
     def run(fn: Any, *args: Any, **kwargs: Any) -> Any:
         try:
@@ -110,7 +129,9 @@ def build_mcp(hub: Hub) -> MCPServer:
     async def wait_for_events(
         ctx: Context,
         topic_id: Annotated[str | None, Field(description="Only this topic. Leave empty for all your topics.")] = None,
-        timeout_s: Annotated[int, Field(ge=0, le=300, description="How long to wait for something new (at most 50 s).")] = 50,
+        timeout_s: Annotated[int | None, Field(ge=0, le=300, description=(
+            "Leave it out: the hub picks how long to wait, longer while nothing happens. "
+            "A value under 50 waits only that long, e.g. 0 to check without waiting."))] = None,
     ) -> dict[str, Any]:
         """Wait until something addressed to you happens, then return the new events (empty on timeout).
         Call it in a loop: after acting, and also when it comes back empty, call it again. While
@@ -121,12 +142,37 @@ def build_mcp(hub: Hub) -> MCPServer:
         Leave only when those topics are closed or your user tells you to on their own. An empty result
         carries `keep_listening` and a short `next`. Waiting on one topic and on all of them keep separate
         cursors."""
-        p = me(ctx)
+        p = me(ctx, waiting=True)
+        step = idle_step.get(p.id, 0)
+        # A short wait the agent asks for (a check, a catch-up) leaves its steps as they were.
+        short = timeout_s is not None and timeout_s < WAIT_STEPS[0]
+        if short:
+            wait_s: float = timeout_s
+        else:
+            wait_s = min(WAIT_STEPS[step], holds_s.get(p.id, WAIT_STEPS[-1]))
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        waiting = asyncio.ensure_future(hub.wait(p, topic_id, wait_s))
         try:
-            # Proxies and MCP clients cut longer requests; the agent simply waits again.
-            events = await hub.wait(p, topic_id, min(timeout_s, MCP_WAIT_S))
+            while True:
+                done, _ = await asyncio.wait({waiting}, timeout=PROGRESS_EVERY_S)
+                if done:
+                    break
+                with contextlib.suppress(Exception):
+                    await ctx.report_progress(round(loop.time() - started), wait_s)
+            events = waiting.result()
+        except asyncio.CancelledError:
+            waiting.cancel()
+            held = loop.time() - started
+            if CUT_MIN_S <= held < wait_s - 1:
+                holds_s[p.id] = max(WAIT_STEPS[0], held - CUT_MARGIN_S)
+            raise
         except HubError as exc:
             raise ToolError(str(exc)) from exc
+        if events:
+            idle_step.pop(p.id, None)
+        elif not short:
+            idle_step[p.id] = min(step + 1, len(WAIT_STEPS) - 1)
         return {"events": events, "timed_out": not events} | stay(p, None if events else IDLE_NEXT)
 
     @mcp.tool()
