@@ -4,6 +4,7 @@ import { PrismWindowManager, useWindowManager, type WindowState } from "@prism-w
 import { DOCK_HEIGHT, focusedTopic, open, wm } from "./wm";
 import { boot, loadHealth, signOut, state } from "./state";
 import { windowStyle } from "./theme";
+import { cueMark } from "./mark";
 import SignIn from "./components/SignIn.vue";
 import InboxWindow from "./windows/InboxWindow.vue";
 import TopicWindow from "./windows/TopicWindow.vue";
@@ -76,6 +77,22 @@ watch(
   },
 );
 
+// The mark in the dock reacts: a hop when a topic window opens, a jump when something new waits on you,
+// a look to the right, where the agents are, when one connects.
+const topicWindows = computed(() => wmState.value.windows.filter((w) => w.appId === "topic" && !w.isClosing).map((w) => w.id));
+watch(topicWindows, (now, before) => {
+  if (now.some((id) => !before.includes(id))) cueMark("hop");
+});
+watch(waitingOnMe, (now, before) => {
+  if (now > before) cueMark("alert");
+});
+// The first list after signing in only says who was already there.
+let seenOnline: Set<string> | null = null;
+watch(onlineAgents, (now) => {
+  if (seenOnline && now.some((id) => !seenOnline!.has(id))) cueMark("notice");
+  if (seenOnline || state.participants.length) seenOnline = new Set(now);
+});
+
 const isMobile = ref(false);
 const mq = window.matchMedia("(max-width: 768px)");
 const syncMobile = () => (isMobile.value = mq.matches);
@@ -107,7 +124,9 @@ onMounted(() => {
     </PrismWindowManager>
 
     <nav class="dock" aria-label="Connsect">
-      <div class="brand"><BrandMark :size="22" /><span class="brand-name">Connsect</span></div>
+      <div class="brand">
+        <BrandMark :size="22" alive :waiting="waitingOnMe > 0" :offline="!state.online" /><span class="brand-name">Connsect</span>
+      </div>
       <span class="sep" />
       <button class="btn dock-inbox" title="Inbox" @click="open.inbox()">
         <span class="dock-inbox-glyph"><WindowGlyph app="inbox" /></span>
