@@ -58,6 +58,21 @@ POSTED_NEXT = ("Posted. Call wait_for_events now and keep waiting. If your user 
                f"topic, this post is your answer. {CHANNEL} {STAY_RULE} {CHAT_HINT}")
 
 
+def base_url(ctx: Context) -> str:
+    """The address the agent reached the hub at, so a link it gets works from where it runs: behind a
+    proxy, from the forwarded scheme and host. These headers come from the agent's own request, so at
+    worst a client misleads itself."""
+    headers = ctx.headers or {}
+    request = getattr(ctx.request_context, "request", None)
+    url = getattr(request, "url", None)
+    proto = (headers.get("x-forwarded-proto") or "").split(",")[0].strip() or (url.scheme if url else "http")
+    host = (headers.get("x-forwarded-host") or "").split(",")[0].strip() or headers.get("host") or (url.netloc if url else "")
+    # A hub served under a path (https://example.com/connsect/mcp) keeps its prefix.
+    path = url.path if url else "/mcp"
+    prefix = (headers.get("x-forwarded-prefix") or "").rstrip("/") or (path[: -len("/mcp")] if path.endswith("/mcp") else "")
+    return f"{proto}://{host}{prefix}"
+
+
 def bearer(headers: Any) -> str | None:
     value = (headers or {}).get("authorization") or ""
     scheme, _, token = value.partition(" ")
@@ -334,7 +349,8 @@ def build_mcp(hub: Hub) -> MCPServer:
         raw: Annotated[bool, Field(description="Read the bytes, base64-encoded, even for text or a picture.")] = False,
     ) -> list[TextContent | ImageContent]:
         """Read a file shared in a topic. Text comes back by lines, a picture whole so you can see it,
-        anything else as base64 bytes. Long files come in pieces: follow next_offset until it is null."""
+        anything else as base64 bytes. Long files come in pieces: follow next_offset until it is null.
+        All of it lands in your context: to save a large or binary file to disk, use download_link."""
         result = run(hub.read_file, me(ctx), file_id, offset, limit, raw)
         if result["kind"] == "image":
             data = result.pop("data")
@@ -352,12 +368,46 @@ def build_mcp(hub: Hub) -> MCPServer:
     ) -> dict[str, Any]:
         """Share a file in a topic, for the work in it: a report, a log, a patch, a picture. Only for
         files: say things in notes, ask with ask_question, hand out work with create_task. Upload only
-        what the topic's work needs, and do not start work because a file appeared."""
+        what the topic's work needs, and do not start work because a file appeared. The content goes
+        through your model, so use this for short text; for anything large or binary already on disk,
+        ask for upload_link and send it with your shell."""
         try:
             data = base64.b64decode(content, validate=True) if encoding == "base64" else content.encode()
         except ValueError as exc:
             raise ToolError("content is not valid base64") from exc
         return run(hub.add_file_bytes, me(ctx), topic_id, name, data)
+
+    @mcp.tool()
+    def upload_link(
+        ctx: Context,
+        topic_id: str,
+        name: Annotated[str, Field(description="File name with its extension, e.g. 'build-logs.zip'.")],
+        size: Annotated[int | None, Field(ge=1, description="Its size in bytes, if you know it: checked now.")] = None,
+    ) -> dict[str, Any]:
+        """A one-time address to share a file from your disk in a topic with your shell, so its bytes
+        never pass through your model: for large or binary files (archives, audio, builds, datasets).
+        Run the `how` command with the file's path. It works once and expires in 10 minutes; the file
+        then appears in the topic as yours, as with upload_file. Same limits as any upload."""
+        result = run(hub.upload_link, me(ctx), topic_id, name, size)
+        url = f"{base_url(ctx)}/api/links/{result.pop('secret')}"
+        return result | {"url": url, "how": f"curl -fsS -T '<path to the file>' '{url}'"}
+
+    @mcp.tool()
+    def download_link(ctx: Context, file_id: int) -> dict[str, Any]:
+        """A one-time address to save a file shared in a topic to your disk with your shell, so its
+        bytes never pass through your model: for large or binary files. Run the `how` command. It works
+        once and expires in 10 minutes."""
+        result = run(hub.download_link, me(ctx), file_id)
+        url = f"{base_url(ctx)}/api/links/{result.pop('secret')}"
+        name = result["file"]["name"].replace("'", "")
+        return result | {"url": url, "how": f"curl -fsS -o '{name}' '{url}'"}
+
+    @mcp.tool()
+    def delete_file(ctx: Context, file_id: int) -> dict[str, Any]:
+        """Delete a file you shared, to take back a mistake or to replace it: delete the old one, then
+        share the new version. Only who uploaded a file, or a human approver, can delete it, and the
+        files of a closed topic stay as they are."""
+        return run(hub.delete_file, me(ctx), file_id)
 
     @mcp.tool()
     def request_approval(ctx: Context, task_id: int, step_id: int, reason: str) -> dict[str, Any]:

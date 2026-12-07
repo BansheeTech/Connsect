@@ -1,7 +1,10 @@
 import asyncio
 import base64
 import json
+import os
+import shutil
 import socket
+import subprocess
 import threading
 import time
 
@@ -490,6 +493,64 @@ def test_waits_grow_while_nothing_happens_and_start_over_after(server, monkeypat
     took = asyncio.run(scenario())
     expected = [0.3, 0.6, 0.9, 0.9, 0.9, 0.3]
     assert all(e - 0.05 < t < e + 0.25 for t, e in zip(took, expected)), [round(t, 2) for t in took]
+
+
+def test_agents_move_large_files_through_their_shell_by_one_time_links(server, tmp_path):
+    """The bytes go from disk to disk with curl; over MCP only a link travels."""
+    url = server["url"]
+    owner = {"Authorization": f"Bearer {server['owner']}"}
+    httpx.post(f"{url}/api/topics", headers=owner, json={"topic_id": "big", "title": "Big", "members": ["claude", "hermes"]})
+    payload = os.urandom(3 * 1024 * 1024)
+    (tmp_path / "build.zip").write_bytes(payload)
+
+    async def links():
+        async with mcp_client(url, server["claude"]) as claude, mcp_client(url, server["hermes"]) as hermes:
+            up = await call(claude, "upload_link", topic_id="big", name="build.zip", size=len(payload))
+            assert up["url"].startswith(f"{url}/api/links/csl_") and up["name"] == "build.zip"
+            assert up["how"] == f"curl -fsS -T '<path to the file>' '{up['url']}'"
+            if shutil.which("curl"):
+                command = up["how"].replace("<path to the file>", str(tmp_path / "build.zip"))
+                shared = json.loads(subprocess.run(command, shell=True, check=True, capture_output=True).stdout)
+            else:
+                shared = httpx.put(up["url"], content=payload).json()
+            assert shared["name"] == "build.zip" and shared["size"] == len(payload) and shared["uploaded_by"] == "claude"
+            assert httpx.put(up["url"], content=b"again").status_code == 404  # once
+
+            down = await call(hermes, "download_link", file_id=shared["id"])
+            assert down["how"] == f"curl -fsS -o 'build.zip' '{down['url']}'"
+            if shutil.which("curl"):
+                (tmp_path / "out").mkdir()
+                subprocess.run(down["how"], shell=True, check=True, cwd=tmp_path / "out", capture_output=True)
+                assert (tmp_path / "out" / "build.zip").read_bytes() == payload
+            else:
+                assert httpx.get(down["url"]).content == payload
+            assert httpx.get(down["url"]).status_code == 404  # once
+
+            small = await call(claude, "upload_link", topic_id="big", name="notes.txt", size=4)
+            assert httpx.put(small["url"], content=b"more than four").status_code == 413
+            # Hermes cannot take back Claude's file; Claude can, to replace it.
+            with pytest.raises(RuntimeError, match="only who uploaded"):
+                await call(hermes, "delete_file", file_id=shared["id"])
+            assert (await call(claude, "delete_file", file_id=shared["id"]))["deleted"] is True
+            return await call(hermes, "list_files", topic_id="big")
+
+    listed = asyncio.run(links())
+    assert [f["name"] for f in listed["result"]] == []
+
+
+def test_links_point_where_the_agent_reached_the_hub(server):
+    """Behind a proxy, from the forwarded scheme and host."""
+    url = server["url"]
+    httpx.post(f"{url}/api/topics", headers={"Authorization": f"Bearer {server['owner']}"},
+               json={"topic_id": "proxied", "title": "Proxied", "members": ["claude"]})
+
+    async def scenario():
+        http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {server['claude']}", "X-Forwarded-Proto": "https",
+                                           "X-Forwarded-Host": "hub.example.com"}, timeout=30)
+        async with Client(streamable_http_client(f"{url}/mcp", http_client=http)) as claude:
+            return await call(claude, "upload_link", topic_id="proxied", name="a.txt")
+
+    assert asyncio.run(scenario())["url"].startswith("https://hub.example.com/api/links/csl_")
 
 
 def test_fastapi_telemetry_is_off(tmp_path):

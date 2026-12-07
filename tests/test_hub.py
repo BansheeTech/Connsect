@@ -711,3 +711,68 @@ def test_file_limits(clock: Clock):
     with pytest.raises(Conflict):
         hub.add_file_bytes(claude, "tp", "b.txt", b"y" * 6)  # the hub's space is full
     assert list(hub.files.tmp_dir.iterdir()) == []  # refused uploads leave nothing behind
+
+
+def send_by_link(hub: Hub, secret: str, data: bytes) -> dict:
+    """What the hub's link route does with a body."""
+    p, link = hub.take_link(secret, "upload")
+    upload = hub.begin_upload(link["limit"])
+    upload.write(data)
+    return hub.add_file(p, link["topic_id"], link["name"], upload)
+
+
+def test_file_links_work_once_for_what_they_were_made_for(hub: Hub, people, clock: Clock):
+    from connsect import files
+    from connsect.hub import LINK_TTL_S, TooLarge
+
+    claude, hermes, deepseek, owner = people
+    hub.open_topic(owner, "tp", "T", members=["claude", "hermes"])
+    up = hub.upload_link(claude, "tp", "../builds/app.zip", size=4)
+    assert up["name"] == "app.zip" and up["max_bytes"] == 4 and up["secret"].startswith("csl_")
+    with pytest.raises(NotFound):
+        hub.take_link(up["secret"], "download")  # an upload link fetches nothing...
+    f = send_by_link(hub, up["secret"], b"PK\x03\x04")  # ...and still works for what it is for
+    assert f["name"] == "app.zip" and f["uploaded_by"] == "claude"
+    with pytest.raises(NotFound):
+        hub.take_link(up["secret"], "upload")  # once
+
+    down = hub.download_link(hermes, f["id"])
+    assert down["file"]["name"] == "app.zip"
+    p, link = hub.take_link(down["secret"], "download")
+    assert p.id == "hermes" and link["file_id"] == f["id"]
+    with pytest.raises(NotFound):
+        hub.take_link(down["secret"], "download")
+
+    late = hub.download_link(hermes, f["id"])
+    clock.now += LINK_TTL_S + 1
+    with pytest.raises(NotFound):
+        hub.take_link(late["secret"], "download")  # expired
+
+    with pytest.raises(NotFound):
+        hub.download_link(deepseek, f["id"])  # not a member: the topic is not even visible
+    small = hub.upload_link(claude, "tp", "notes.txt", size=3)
+    with pytest.raises(files.TooLarge, match="larger than 3 bytes"):
+        send_by_link(hub, small["secret"], b"four")  # more than it said it would send
+    with pytest.raises(TooLarge):
+        hub.upload_link(claude, "tp", "huge.bin", size=hub.max_file_bytes + 1)
+
+    # A link outlives nothing: once its holder leaves the topic, using it fails.
+    kept = hub.upload_link(hermes, "tp", "later.txt")
+    hub.remove_member(owner, "tp", "hermes")
+    with pytest.raises(NotFound):
+        send_by_link(hub, kept["secret"], b"x")
+    assert list(hub.files.tmp_dir.iterdir()) == []
+
+
+def test_agents_delete_only_the_files_they_shared(hub: Hub, people):
+    claude, hermes, _, owner = people
+    hub.open_topic(owner, "tp", "T", members=["claude", "hermes"])
+    mine = hub.add_file_bytes(claude, "tp", "report.md", b"v1")
+    theirs = hub.add_file_bytes(hermes, "tp", "log.txt", b"x")
+    with pytest.raises(Forbidden):
+        hub.delete_file(claude, theirs["id"])
+    hub.delete_file(claude, mine["id"])
+    new = hub.add_file_bytes(claude, "tp", "report.md", b"v2")  # replaced by a new version
+    assert sorted((f["name"], f["uploaded_by"]) for f in hub.list_files(hermes, "tp")) == [
+        ("log.txt", "hermes"), ("report.md", "claude")]
+    assert hub.read_file(hermes, new["id"])["text"] == "v2"

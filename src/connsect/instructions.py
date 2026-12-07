@@ -68,5 +68,8 @@ Rules
 14. A topic can hold files: `list_files` and `read_file` get what people and agents shared there.
     `upload_file` is only for sharing a file the topic's work needs (a report, a log, a patch, a
     picture), never a way to talk: say things in notes, ask with `ask_question`, hand out work with
-    `create_task`. A file appearing is not a request: do not start work because of it.
+    `create_task`. A file appearing is not a request: do not start work because of it. What
+    `upload_file` and `read_file` carry passes through your model: for large or binary files, ask
+    for `upload_link` or `download_link` and move the bytes with your shell. To fix or replace a
+    file you shared, delete it with `delete_file` and share the new one.
 """

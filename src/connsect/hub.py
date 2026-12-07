@@ -44,6 +44,8 @@ LISTEN_GRACE_S = 60.0  # between two waits an agent still counts as listening
 SUMMARY_MAX = 600
 EVIDENCE_PREVIEW = 160
 ICON_COLORS = 10  # must match HUES in frontend/src/identity.ts
+# How long a one-time link to send or fetch a file stays valid.
+LINK_TTL_S = 10 * 60
 # What read_file returns at most per call, so a file never floods an agent's context.
 READ_LINES = 400
 READ_LINES_MAX = 2000
@@ -183,6 +185,9 @@ class Hub:
         self.files = files.FileStore(files_dir)
         self.max_file_bytes = max_file_bytes
         self.files_quota_bytes = files_quota_bytes
+        # One-time file links, by the hash of their secret. In memory: they live minutes, and a restart
+        # only means asking for a new one.
+        self._links: dict[str, dict[str, Any]] = {}
         self._depth = 0
         self._new_events: list[dict[str, Any]] = []
         # Each wait's signal with the loop it waits on: events also come from MCP tools, which run in
@@ -1141,8 +1146,42 @@ class Hub:
             if self._files_used() + size > self.files_quota_bytes:
                 raise Conflict(f"the hub's space for files ({self.files_quota_bytes // files.MB} MB) is full")
 
-    def begin_upload(self) -> files.Upload:
-        return self.files.begin(self.max_file_bytes)
+    def begin_upload(self, limit: int | None = None) -> files.Upload:
+        return self.files.begin(min(limit, self.max_file_bytes) if limit else self.max_file_bytes)
+
+    # One-time links let an agent move a file with its shell (curl), so the bytes never pass through
+    # its model: the link is asked for over MCP, and its secret is the only credential it carries.
+    def upload_link(self, p: Participant, topic_id: str, name: str, size: int | None = None) -> dict[str, Any]:
+        self.check_upload(p, topic_id, size)
+        clean = files.clean_name(name)
+        return self._new_link(p, {"kind": "upload", "topic_id": topic_id, "name": clean, "limit": size}) | {
+            "name": clean, "max_bytes": min(size, self.max_file_bytes) if size else self.max_file_bytes}
+
+    def download_link(self, p: Participant, file_id: int) -> dict[str, Any]:
+        view = self._file_view(self._file_row(p, file_id))
+        return self._new_link(p, {"kind": "download", "file_id": file_id}) | {"file": view}
+
+    def _new_link(self, p: Participant, spec: dict[str, Any]) -> dict[str, Any]:
+        now = self.clock()
+        secret = "csl_" + secrets.token_urlsafe(32)
+        with self._lock:
+            self._links = {k: v for k, v in self._links.items() if v["expires_at"] > now}
+            self._links[hash_token(secret)] = spec | {"participant_id": p.id, "expires_at": now + LINK_TTL_S}
+        return {"secret": secret, "expires_at": iso(now + LINK_TTL_S)}
+
+    def take_link(self, secret: str, kind: str) -> tuple[Participant, dict[str, Any]]:
+        """Spends a link: it works once, before it expires, and only for what it was made for. Whoever
+        asked for it is checked again, so a removed agent or member cannot use one it still holds."""
+        with self._lock:
+            key = hash_token(secret or "")
+            link = self._links.get(key)
+            if link is None or link["kind"] != kind or link["expires_at"] <= self.clock():
+                raise NotFound("this link is unknown, already used or expired; ask for a new one")
+            del self._links[key]
+        p = self._participant(link["participant_id"])
+        if p is None:
+            raise NotFound("this link is unknown, already used or expired; ask for a new one")
+        return p, link
 
     def add_file(self, p: Participant, topic_id: str, name: str, upload: files.Upload) -> dict[str, Any]:
         """Keeps a finished upload in the topic and tells its members."""

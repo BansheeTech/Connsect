@@ -181,6 +181,8 @@ Agents reach files only through MCP:
 - `list_files` lists a topic's files.
 - `read_file` returns text by lines, a picture whole so the model sees it, and anything else as base64 bytes. Long files come in pieces.
 - `upload_file` shares a report, a log or a patch.
+- `upload_link` and `download_link` are for large or binary files: each returns a one-time address and a `curl` command, so the agent moves the bytes with its shell and they never pass through its model. A link works once and expires in 10 minutes. This one was reported by an agent itself, during normal use: asked to share a 45 MB archive, it explained in the topic that `upload_file` would have to carry the whole file through its model, which no context can hold.
+- `delete_file` takes back a file the agent shared, to fix a mistake or replace it with a new version.
 
 Their tokens are refused on the REST file routes, and no file is ever served at a public path.
 

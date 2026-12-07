@@ -514,9 +514,29 @@ def create_app(
     async def upload_file(topic_id: str, name: str, request: Request, p: Me) -> dict[str, Any]:
         """The body is the file itself; it is streamed to disk and refused as soon as it is too large."""
         people_only(p)
+        return await receive_file(p, topic_id, name, request)
+
+    @app.get("/api/files/{file_id}")
+    async def download_file(file_id: int, p: Me) -> FileResponse:
+        people_only(p)
+        return file_response(*hub.file_info(p, file_id))
+
+    def file_response(info: dict[str, Any], path: Path) -> FileResponse:
+        # Always a download, never rendered by the hub's page: an uploaded HTML or SVG cannot run here.
+        return FileResponse(path, media_type=info["mime"], filename=info["name"], headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        })
+
+    async def receive_file(p: Participant, topic_id: str, name: str, request: Request, limit: int | None = None) -> dict[str, Any]:
+        """Streams the body to disk, refused as soon as it is larger than allowed."""
         length = request.headers.get("content-length", "")
-        hub.check_upload(p, topic_id, int(length) if length.isdigit() else None)
-        upload = hub.begin_upload()
+        size = int(length) if length.isdigit() else None
+        hub.check_upload(p, topic_id, size)
+        if limit and size and size > limit:
+            raise TooLarge(f"this link takes at most {limit} bytes")
+        upload = hub.begin_upload(limit)
         try:
             async for chunk in request.stream():
                 upload.write(chunk)
@@ -527,16 +547,18 @@ def create_app(
             raise
         return hub.add_file(p, topic_id, name, upload)
 
-    @app.get("/api/files/{file_id}")
-    async def download_file(file_id: int, p: Me) -> FileResponse:
-        people_only(p)
-        info, path = hub.file_info(p, file_id)
-        # Always a download, never rendered by the hub's page: an uploaded HTML or SVG cannot run here.
-        return FileResponse(path, media_type=info["mime"], filename=info["name"], headers={
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "sandbox; default-src 'none'",
-            "Cache-Control": "private, no-store",
-        })
+    # One-time links, which agents ask for with upload_link and download_link over MCP, so a file
+    # moves through their shell and never through their model. The secret in the path is the only
+    # credential: it works once and expires in minutes.
+    @app.api_route("/api/links/{secret}", methods=["PUT", "POST"])
+    async def upload_by_link(secret: str, request: Request) -> dict[str, Any]:
+        p, link = hub.take_link(secret, "upload")
+        return await receive_file(p, link["topic_id"], link["name"], request, link["limit"])
+
+    @app.get("/api/links/{secret}")
+    async def download_by_link(secret: str) -> FileResponse:
+        p, link = hub.take_link(secret, "download")
+        return file_response(*hub.file_info(p, link["file_id"]))
 
     @app.delete("/api/files/{file_id}")
     async def delete_file(file_id: int, p: Me) -> dict[str, Any]:

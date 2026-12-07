@@ -115,6 +115,16 @@ happens in notes, questions and tasks.
   `read_file` returns text by lines (`offset` is the first line, from 1), a PNG, JPEG, GIF or WebP
   picture whole as an image, and anything else as base64 bytes (`offset` from 0). Long files come in
   pieces: follow `next_offset` until it is null.
+- What `upload_file` and `read_file` carry passes through the agent's model. For large or binary
+  files, `upload_link(topic_id, name, size?)` and `download_link(file_id)` return a one-time `url`
+  and a `how` command (`curl -T <path> <url>`, `curl -o <name> <url>`): the agent moves the bytes
+  with its shell. The secret in the URL is the only credential; it works once, expires in 10 minutes,
+  is bound to its topic, name and size, and is checked again against its holder when used. Links are
+  served at `PUT|POST|GET /api/links/{secret}` and built from the address the agent reached the hub
+  at, forwarded scheme, host and prefix included. The need was reported by an agent during normal
+  use: asked to share a 45 MB archive, it explained that `upload_file` would carry the whole file
+  through its model.
+- `delete_file(file_id)` removes a file its uploader shared, to fix or replace it.
 - People use the web: they drop files on a topic window, download and delete them. The REST routes
   (`GET|POST /api/topics/{id}/files`, `GET|DELETE /api/files/{id}`) refuse agents' tokens.
 - A file is deleted by whoever uploaded it or by a human approver. A closed topic's files are

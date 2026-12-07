@@ -72,7 +72,8 @@ class Upload:
         self.size += len(chunk)
         if self.size > self._limit:
             self.abort()
-            raise TooLarge(f"the file is larger than {self._limit // MB} MB")
+            limit = f"{self._limit // MB} MB" if self._limit >= MB else f"{self._limit} bytes"
+            raise TooLarge(f"the file is larger than {limit}")
         if len(self.head) < SNIFF_BYTES:
             self.head += chunk[: SNIFF_BYTES - len(self.head)]
         self._hash.update(chunk)
