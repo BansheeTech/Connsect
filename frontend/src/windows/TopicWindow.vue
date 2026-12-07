@@ -850,11 +850,19 @@ watch(adding, (on) => {
           <p v-if="!status.files.length" class="muted small">{{ canShare ? "Drop files on this window, or use the clip, to share them with its members and their agents." : "No files were shared." }}</p>
           <div v-for="f in status.files" :key="f.id" class="file-row small">
             <span class="file-glyph" aria-hidden="true">{{ extension(f.name) }}</span>
-            <span class="grow">
-              <button class="link file-name ellipsis" :title="`Download ${f.name}`" @click="attempt(() => api.downloadFile(f))">{{ f.name }}</button>
-              <span class="muted block-line ellipsis">{{ fileSize(f.size) }} · {{ nameOf(f.uploaded_by, true) }} · {{ time(f.uploaded_at) }}</span>
+            <span class="grow file-info">
+              <button class="link file-name" :title="`Download ${f.name}`" @click="attempt(() => api.downloadFile(f))">{{ f.name }}</button>
+              <span class="file-meta muted">
+                <Avatar :id="f.uploaded_by" :size="14" :presence="false" />
+                <span class="ellipsis">{{ nameOf(f.uploaded_by, true) }}</span>
+              </span>
+              <span class="file-meta muted" :title="new Date(f.uploaded_at).toLocaleString()">{{ fileSize(f.size) }} · {{ time(f.uploaded_at) }}</span>
             </span>
-            <button v-if="canDelete(f)" class="link small remove" :title="`Delete ${f.name}`" @click="askDelete(f)">delete</button>
+            <button v-if="canDelete(f)" type="button" class="file-delete" :title="`Delete ${f.name}`" :aria-label="`Delete ${f.name}`" @click="askDelete(f)">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 3.5h9M5.5 3.5V2.2h3v1.3M3.7 3.5l.6 8.3h5.4l.6-8.3M5.9 6v3.8M8.1 6v3.8" />
+              </svg>
+            </button>
           </div>
           <ConfirmDialog
             v-model:visible="confirmingDelete"
