@@ -42,8 +42,7 @@ async function toggle(id: string, kind: Panel) {
     draft.value = { roles: [...(p?.roles ?? [])], canClose: p?.can_close ?? true };
   }
   await nextTick();
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  root.value?.querySelector(".agent-panel")?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+  root.value?.querySelector(".agent-panel")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 const root = ref<HTMLElement | null>(null);
 

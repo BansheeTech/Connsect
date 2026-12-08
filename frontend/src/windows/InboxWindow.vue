@@ -68,7 +68,7 @@ watch(
     const card = paneEl.value?.querySelector<HTMLElement>(selector);
     if (!card) return;
     state.inboxFocus = null;
-    card.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card.scrollIntoView({ block: "center", behavior: "smooth" });
     card.classList.remove("flash");
     void card.offsetWidth;
     card.classList.add("flash");

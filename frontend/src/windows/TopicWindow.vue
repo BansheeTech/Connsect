@@ -113,7 +113,6 @@ const foldedFor = ref(localStorage.getItem(warnKey));
 const deafIds = computed(() => deaf.value.map((d) => d.id).sort().join(" "));
 const warnFolded = computed(() => !!deafIds.value && foldedFor.value === deafIds.value);
 const warnEl = ref<HTMLElement | null>(null);
-const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 async function toggleWarn() {
   const el = warnEl.value;
@@ -121,7 +120,7 @@ async function toggleWarn() {
   foldedFor.value = warnFolded.value ? null : deafIds.value;
   if (foldedFor.value) localStorage.setItem(warnKey, foldedFor.value);
   else localStorage.removeItem(warnKey);
-  if (!el || reducedMotion.matches) return;
+  if (!el) return;
   // The text swaps at once; the box follows to its new height and the new text fades in.
   await nextTick();
   const motion = { duration: 220, easing: "cubic-bezier(0.2, 0, 0, 1)" };
@@ -143,7 +142,7 @@ async function toggleHead() {
   headFolded.value = !headFolded.value;
   if (headFolded.value) localStorage.setItem(HEAD_KEY, "1");
   else localStorage.removeItem(HEAD_KEY);
-  if (!el || reducedMotion.matches) return;
+  if (!el) return;
   await nextTick();
   // Clipped only while it moves: the rest of the time its menu has to reach over the conversation.
   el.style.overflow = "hidden";
