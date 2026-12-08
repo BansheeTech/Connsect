@@ -19,6 +19,7 @@ import Avatar from "./components/Avatar.vue";
 import AvatarStack from "./components/AvatarStack.vue";
 import Toasts from "./components/Toasts.vue";
 import BrandMark from "./components/BrandMark.vue";
+import DeskArt from "./components/DeskArt.vue";
 import WindowGlyph from "./components/WindowGlyph.vue";
 
 const COMPONENTS = {
@@ -196,6 +197,7 @@ onMounted(() => {
   <div v-if="state.booting" class="splash"><BrandMark :size="36" class="splash-mark" /></div>
   <SignIn v-else-if="!state.me" />
   <template v-else>
+    <DeskArt />
     <PrismWindowManager
       :store="wm"
       :resolve-component="resolve"
