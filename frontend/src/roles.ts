@@ -34,6 +34,11 @@ const TAG_ICON = ["M2 2.5v4.6a1 1 0 0 0 .3.7l6.4 6.4a1 1 0 0 0 1.4 0l4-4a1 1 0 0
 
 export const roleIcon = (role: string): string[] => ROLE_ICONS[role] ?? TAG_ICON;
 
+// Closing topics: a door with an arrow leaving it, as the agent closes the topic and stops listening.
+// Crossed out, for an agent that may not.
+export const CLOSE_TOPICS_ICON = ["M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3", "M10.5 11 13.5 8l-3-3", "M13.5 8H6.5"];
+export const NO_CLOSE_ICON = [...CLOSE_TOPICS_ICON, "M2 2 14 14"];
+
 /** The presets, then any other role already given to someone, so nothing set before is lost. */
 export function knownRoles(extra: string[] = []): string[] {
   const others = new Set([...state.participants.flatMap((p) => p.roles), ...extra]);

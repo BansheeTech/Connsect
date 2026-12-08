@@ -7,6 +7,8 @@ import { CLIENTS, KICKOFF, clientFromReport, copy, mcpUrl, type ClientId } from 
 import Avatar from "../components/Avatar.vue";
 import IconEditor from "../components/IconEditor.vue";
 import CapabilityPicker from "../components/CapabilityPicker.vue";
+import LineIcon from "../components/LineIcon.vue";
+import { NO_CLOSE_ICON, roleHint, roleIcon } from "../roles";
 
 defineProps<{ _windowId?: string }>();
 
@@ -89,10 +91,6 @@ async function saveAbilities(p: Participant) {
   await attempt(refreshParticipants);
 }
 
-function abilities(p: Participant): string {
-  const roles = p.roles.length ? p.roles.join(", ") : "no roles";
-  return p.can_close ? roles : `${roles}, can't close topics`;
-}
 
 async function resetToken(p: Participant) {
   panel.value = null;
@@ -215,7 +213,19 @@ onUnmounted(() => window.clearInterval(timer));
           <Avatar :id="p.id" :size="32" presence />
           <span class="grow agent-who">
             <span class="agent-name"><b class="ellipsis">{{ p.display_name }}</b><span class="muted small ellipsis">@{{ p.id }}</span></span>
-            <span class="muted small block-line">{{ [clientLabel(p.client), abilities(p), presence(p)].filter(Boolean).join(" · ") }}</span>
+            <span class="muted small block-line">{{ [clientLabel(p.client), presence(p)].filter(Boolean).join(" · ") }}</span>
+            <!-- What it can do, at a glance: its roles, and a mark when it may not close topics. -->
+            <span class="role-chips">
+              <span v-for="r in p.roles" :key="r" class="role-chip" :title="roleHint(r) || `The ${r} role`">
+                <LineIcon :paths="roleIcon(r)" :size="12" />{{ r }}
+              </span>
+              <button v-if="!p.roles.length" type="button" class="role-chip none" title="Give it roles" @click="toggle(p.id, 'abilities')">
+                no roles
+              </button>
+              <span v-if="!p.can_close" class="role-chip none" title="It cannot close topics">
+                <LineIcon :paths="NO_CLOSE_ICON" :size="12" />can't close topics
+              </span>
+            </span>
           </span>
           <div class="row agent-actions">
             <button class="btn small ghost" :aria-expanded="isOpen(p.id, 'abilities')" title="Roles and permissions" @click="toggle(p.id, 'abilities')">

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { knownRoles, roleHint, roleIcon } from "../roles";
+import { CLOSE_TOPICS_ICON, knownRoles, roleHint, roleIcon } from "../roles";
 import LineIcon from "./LineIcon.vue";
 
 const roles = defineModel<string[]>("roles", { required: true });
@@ -12,8 +12,6 @@ function toggle(role: string, on: boolean) {
   roles.value = on ? [...roles.value, role].sort() : roles.value.filter((r) => r !== role);
 }
 
-// A door with an arrow leaving it: the agent closes the topic and leaves.
-const CLOSE_ICON = ["M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3", "M10.5 11 13.5 8l-3-3", "M13.5 8H6.5"];
 const CHECK = "M3.5 8.4 6.6 11.3 12.5 4.9";
 </script>
 
@@ -41,7 +39,7 @@ const CHECK = "M3.5 8.4 6.6 11.3 12.5 4.9";
       <legend>Permissions</legend>
       <label class="cap-tile wide" :class="{ on: canClose }">
         <input v-model="canClose" class="sr-only" type="checkbox" />
-        <span class="cap-icon"><LineIcon :paths="CLOSE_ICON" /></span>
+        <span class="cap-icon"><LineIcon :paths="CLOSE_TOPICS_ICON" /></span>
         <span class="cap-text">
           <b>Close topics</b>
           <span class="cap-hint">Closes the topics it is in once the goal is reached and no task is open, so it stops listening.</span>

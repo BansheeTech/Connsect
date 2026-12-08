@@ -1856,6 +1856,42 @@ textarea.input {
 .agent-name .muted {
   flex: 0 3 auto;
 }
+.role-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 21px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--paper-sunk);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.role-chip.none {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+button.role-chip {
+  padding-left: 8px;
+  cursor: pointer;
+}
+button.role-chip:hover {
+  border-color: var(--rule-strong);
+  color: var(--ink-2);
+}
 /* In a narrow window the actions get their own line under the agent, as one toolbar. */
 @container (max-width: 560px) {
   .agent-head {
