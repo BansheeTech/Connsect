@@ -1937,11 +1937,113 @@ textarea.input {
 }
 .role-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 8px 14px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
 }
-.role-check b {
+.cap-count {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper-raised);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+/* A role or permission as a tile: an icon, its name and what it means. Chosen, it takes the ink. */
+.cap-tile {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 30px 10px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  background: var(--paper);
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+.cap-tile:hover {
+  border-color: var(--rule-strong);
+}
+.cap-tile:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.cap-tile.on {
+  border-color: var(--ink);
+  background: var(--paper-raised);
+  box-shadow: inset 0 0 0 0.5px var(--ink);
+}
+.cap-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--paper-sunk);
+  color: var(--ink-2);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+.cap-tile.on .cap-icon {
+  background: var(--ink);
+  color: var(--paper-raised);
+}
+.cap-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding-top: 1px;
+}
+.cap-text b {
+  font-size: 13px;
   font-weight: 650;
+}
+.cap-hint {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.cap-tile.on .cap-hint {
+  color: var(--ink-2);
+}
+.cap-tick {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 50%;
+  color: transparent;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+.cap-tile.on .cap-tick {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper-raised);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .icon-editor {
