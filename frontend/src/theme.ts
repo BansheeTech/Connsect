@@ -1,4 +1,4 @@
-import { ref } from "vue";
+import { ref, watch } from "vue";
 
 export type ThemeChoice = "system" | "light" | "dark";
 
@@ -38,3 +38,14 @@ export function setWindowStyle(style: WindowStyle) {
   if (style === "redmond") localStorage.removeItem(STYLE_KEY);
   else localStorage.setItem(STYLE_KEY, style);
 }
+
+// New notes from others come in as if typed. On unless turned off here; never when the system asks
+// for less motion.
+const TYPING_KEY = "connsect.typing-effect";
+
+export const typingEffect = ref(localStorage.getItem(TYPING_KEY) !== "off");
+
+watch(typingEffect, (on) => {
+  if (on) localStorage.removeItem(TYPING_KEY);
+  else localStorage.setItem(TYPING_KEY, "off");
+});

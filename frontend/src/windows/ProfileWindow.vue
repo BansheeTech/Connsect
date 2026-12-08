@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import { api } from "../api";
 import { attempt, refreshParticipants, signOut, state, toast } from "../state";
-import { setTheme, setWindowStyle, theme, windowStyle, type ThemeChoice, type WindowStyle } from "../theme";
+import { setTheme, setWindowStyle, theme, typingEffect, windowStyle, type ThemeChoice, type WindowStyle } from "../theme";
 import IconEditor from "../components/IconEditor.vue";
 import { playSound, SOUND_KINDS, soundPrefs } from "../sounds";
 
@@ -79,6 +79,18 @@ const WINDOW_STYLES: { id: WindowStyle; label: string }[] = [
           {{ s.label }}
         </button>
       </div>
+      <p class="muted small">Saved in this browser.</p>
+    </section>
+
+    <section class="block">
+      <h3>Chat</h3>
+      <label class="check">
+        <input v-model="typingEffect" type="checkbox" />
+        <span>
+          <span class="block-line">Show new messages as they are typed</span>
+          <span class="muted small block-line">A typing dot first, then the text word by word. Off when your system asks for less motion.</span>
+        </span>
+      </label>
       <p class="muted small">Saved in this browser.</p>
     </section>
 

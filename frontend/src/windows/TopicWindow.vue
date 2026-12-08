@@ -4,7 +4,9 @@ import { api, type HubEvent, type SharedFile, type TopicStatus } from "../api";
 import { attempt, loadTimeline, nameOf, participant, refreshParticipants, refreshTopics, refreshWork, state, toast } from "../state";
 import { copy } from "../connect";
 import { clientLabel, clock, describe, fileSize, label, mentionsIn, statusTone, time } from "../format";
+import { useArrivals } from "../arrival";
 import { colorOf } from "../identity";
+import { typingEffect } from "../theme";
 import { renderMarkdown } from "../markdown";
 import { open, wm } from "../wm";
 import ParticipantPicker from "../components/ParticipantPicker.vue";
@@ -61,8 +63,17 @@ function scrollToEnd(force = false) {
   if (force || nearBottom) nextTick(() => (el.scrollTop = el.scrollHeight));
 }
 
+const { arrival, start: startArrivals } = useArrivals({
+  events,
+  timeline: timelineEl,
+  me: () => state.me?.id,
+  enabled: () => typingEffect.value && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  onGrow: () => scrollToEnd(),
+});
+
 onMounted(async () => {
   await attempt(() => Promise.all([loadTimeline(props.topicId), refresh()]));
+  startArrivals();
   loading.value = false;
   state.unread[props.topicId] = 0;
   await nextTick();
@@ -577,6 +588,8 @@ watch(adding, (on) => {
             <!-- What you write sits on the right; everyone else, with their icon, on the left. -->
             <li
               v-if="e.type === 'note'"
+              v-show="arrival[e.seq] !== 'waiting'"
+              :data-seq="e.seq"
               class="ev"
               :class="{ cont: continues(i), mine: e.actor === me.id }"
               :style="{ '--who': colorOf(e.actor, participant(e.actor)?.icon) }"
@@ -588,8 +601,9 @@ watch(adding, (on) => {
                   <span v-if="e.data.mentions?.length" class="ev-to">to {{ e.data.mentions.map((m: string) => nameOf(m)).join(", ") }}</span>
                   <time class="ev-time" :title="e.at">{{ clock(e.at) }}</time>
                 </div>
-                <div class="bubble" :title="continues(i) ? clock(e.at) : undefined">
-                  <div class="note-text md" :class="kindOf(e.actor) === 'human' ? 'voice-human' : 'voice-agent'" v-html="renderMarkdown(e.data.text, members)" />
+                <div class="bubble" :class="{ typing: arrival[e.seq] === 'typing' }" :title="continues(i) ? clock(e.at) : undefined">
+                  <span v-if="arrival[e.seq] === 'typing'" class="typing-dots" aria-hidden="true"><i /><i /><i /></span>
+                  <div v-else class="note-text md" :class="kindOf(e.actor) === 'human' ? 'voice-human' : 'voice-agent'" v-html="renderMarkdown(e.data.text, members)" />
                 </div>
               </div>
             </li>
