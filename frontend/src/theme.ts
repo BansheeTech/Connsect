@@ -39,8 +39,7 @@ export function setWindowStyle(style: WindowStyle) {
   else localStorage.setItem(STYLE_KEY, style);
 }
 
-// New notes from others come in as if typed. On unless turned off here; never when the system asks
-// for less motion.
+// New notes from others come in as if typed. On unless turned off here.
 const TYPING_KEY = "connsect.typing-effect";
 
 export const typingEffect = ref(localStorage.getItem(TYPING_KEY) !== "off");

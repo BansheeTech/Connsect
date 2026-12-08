@@ -67,7 +67,7 @@ const { arrival, start: startArrivals } = useArrivals({
   events,
   timeline: timelineEl,
   me: () => state.me?.id,
-  enabled: () => typingEffect.value && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  enabled: () => typingEffect.value,
   onGrow: () => scrollToEnd(),
 });
 

@@ -88,7 +88,7 @@ const WINDOW_STYLES: { id: WindowStyle; label: string }[] = [
         <input v-model="typingEffect" type="checkbox" />
         <span>
           <span class="block-line">Show new messages as they are typed</span>
-          <span class="muted small block-line">A typing dot first, then the text word by word. Off when your system asks for less motion.</span>
+          <span class="muted small block-line">A typing dot first, then the text word by word.</span>
         </span>
       </label>
       <p class="muted small">Saved in this browser.</p>
