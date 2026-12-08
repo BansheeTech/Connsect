@@ -2951,6 +2951,14 @@ a.btn {
     height: 9px;
     box-shadow: 0 0 0 2px var(--paper);
   }
+  /* Icons only on a phone: they sit close, and the buttons keep their size for a thumb. */
+  .dock {
+    gap: 2px;
+    padding: 0 5px;
+  }
+  .dock .sep {
+    margin: 0 3px;
+  }
   .dock-inbox,
   .dock-new {
     width: 34px;
@@ -2959,7 +2967,13 @@ a.btn {
   /* The icon fills the button, so the count sits on its corner, cut out from the dock. */
   .dock-inbox {
     position: relative;
-    margin-right: 6px;
+    margin-right: 4px;
+  }
+  .who {
+    padding: 0 4px;
+  }
+  .dock-icon {
+    width: 30px;
   }
   .dock-inbox .badge {
     position: absolute;
@@ -2979,7 +2993,7 @@ a.btn {
   }
   .room {
     gap: 5px;
-    padding: 0 6px;
+    padding: 0 4px;
   }
   /* A tight stack: enough to tell who is there and who is listening, in little room. */
   .room .avatar-stack {
