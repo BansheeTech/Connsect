@@ -36,7 +36,27 @@ const COMPONENTS = {
 const resolve = (win: WindowState) => COMPONENTS[win.appId as keyof typeof COMPONENTS];
 
 const wmState = useWindowManager(wm);
-const taskbar = computed(() => wmState.value.windows.filter((w) => w.kind !== "dialog" && !w.isClosing));
+// Inbox, New topic, Agents and your profile have their own buttons in the dock. Their windows show
+// there, as a mark under the button, not as a second item in the strip; the button then brings them
+// up or tucks them away.
+const LAUNCHED = new Set(["inbox", "new-topic", "agents", "profile"]);
+const taskbar = computed(() => wmState.value.windows.filter((w) => w.kind !== "dialog" && !w.isClosing && !LAUNCHED.has(w.appId)));
+
+function launched(appId: string): WindowState | undefined {
+  return wmState.value.windows.find((w) => w.appId === appId && !w.isClosing);
+}
+
+function launcherState(appId: string): "" | "open" | "active" {
+  const win = launched(appId);
+  if (!win) return "";
+  return win.id === wmState.value.activeWindowId && !win.isMinimized ? "active" : "open";
+}
+
+function launch(appId: string, openIt: () => void) {
+  const win = launched(appId);
+  if (win) wm.toggleMinimizeWindow(win.id);
+  else openIt();
+}
 
 const waitingOnMe = computed(() => {
   const w = state.work;
@@ -129,12 +149,25 @@ onMounted(() => {
         <BrandMark :size="22" alive :waiting="waitingOnMe > 0" :offline="!state.online" /><span class="brand-name">Connsect</span>
       </div>
       <span class="sep" />
-      <button class="btn dock-inbox" title="Inbox" @click="open.inbox()">
+      <button
+        class="btn dock-inbox launcher"
+        :class="launcherState('inbox')"
+        :data-dock-window="launched('inbox')?.id"
+        title="Inbox"
+        @click="launch('inbox', open.inbox)"
+      >
         <span class="dock-inbox-glyph"><WindowGlyph app="inbox" /></span>
         <span class="dock-inbox-label">Inbox</span>
         <span v-if="waitingOnMe" class="badge" :title="`${waitingOnMe} things wait on you`">{{ waitingOnMe }}</span>
       </button>
-      <button class="btn primary dock-new" title="New topic" aria-label="New topic" @click="open.newTopic()">
+      <button
+        class="btn primary dock-new launcher"
+        :class="launcherState('new-topic')"
+        :data-dock-window="launched('new-topic')?.id"
+        title="New topic"
+        aria-label="New topic"
+        @click="launch('new-topic', open.newTopic)"
+      >
         <svg class="dock-new-glyph" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
           <path d="M7 2.5v9M2.5 7h9" />
         </svg>
@@ -147,7 +180,7 @@ onMounted(() => {
           v-for="win in taskbar"
           :key="win.id"
           class="dock-item"
-          :class="{ active: win.id === wmState.activeWindowId && !win.isMinimized, minimized: win.isMinimized, 'is-inbox': win.appId === 'inbox' }"
+          :class="{ active: win.id === wmState.activeWindowId && !win.isMinimized, minimized: win.isMinimized }"
           :data-dock-window="win.id"
           :title="win.title"
           @click="wm.toggleMinimizeWindow(win.id)"
@@ -159,10 +192,12 @@ onMounted(() => {
       </div>
       <component
         :is="state.me.can_approve ? 'button' : 'span'"
-        class="room"
+        class="room launcher"
+        :class="launcherState('agents')"
+        :data-dock-window="launched('agents')?.id"
         :title="state.me.can_approve ? 'Add agents and see who is connected' : 'Agents connected now'"
         :aria-label="roomLabel"
-        @click="state.me.can_approve && open.agents()"
+        @click="state.me.can_approve && launch('agents', open.agents)"
       >
         <!-- Every agent, with its presence dot, says more than a word; with none yet, the word invites. -->
         <AvatarStack v-if="agents.length" :ids="agents" :size="isMobile ? 18 : 22" :max="isMobile ? 3 : 6" />
@@ -174,7 +209,13 @@ onMounted(() => {
       <span class="sep" />
       <!-- On a phone the dot moves onto your icon, so it takes no room of its own. -->
       <span class="presence dock-presence" :class="{ offline: !state.online }" :title="state.online ? 'Connected to the hub' : 'Reconnecting…'" />
-      <button class="who" :title="`Your name, icon and appearance${state.online ? '' : ' (reconnecting…)'}`" @click="open.profile()">
+      <button
+        class="who launcher"
+        :class="launcherState('profile')"
+        :data-dock-window="launched('profile')?.id"
+        :title="`Your name, icon and appearance${state.online ? '' : ' (reconnecting…)'}`"
+        @click="launch('profile', open.profile)"
+      >
         <span class="who-avatar">
           <Avatar :id="state.me.id" :size="24" />
           <span class="presence who-presence" :class="{ offline: !state.online }" aria-hidden="true" />
