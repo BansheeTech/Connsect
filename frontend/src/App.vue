@@ -52,6 +52,71 @@ function launcherState(appId: string): "" | "open" | "active" {
   return win.id === wmState.value.activeWindowId && !win.isMinimized ? "active" : "open";
 }
 
+// A window's item grows into the strip with a little bounce, and its neighbours slide aside instead of
+// jumping; a closed one shrinks away. Width, padding and the strip's gap all go to nothing, so the
+// space it takes opens and closes smoothly.
+// The separator before the first item shows at once, so the item pops in at its final place, and it
+// goes only once the last item has shrunk away.
+const POP_OUT_MS = 200;
+
+function collapsed(el: HTMLElement): Keyframe {
+  const gap = el.parentElement ? parseFloat(getComputedStyle(el.parentElement).columnGap) || 0 : 0;
+  return {
+    width: "0px",
+    paddingLeft: "0px",
+    paddingRight: "0px",
+    marginLeft: `${el.previousElementSibling ? -gap : 0}px`,
+    marginRight: "0px",
+    opacity: 0,
+  };
+}
+
+function expanded(el: HTMLElement): Keyframe {
+  const style = getComputedStyle(el);
+  return {
+    width: `${el.offsetWidth}px`,
+    paddingLeft: style.paddingLeft,
+    paddingRight: style.paddingRight,
+    marginLeft: style.marginLeft,
+    marginRight: style.marginRight,
+    opacity: 1,
+  };
+}
+
+function popIn(el: Element, done: () => void) {
+  const node = el as HTMLElement;
+  if (node.classList.contains("sep")) return done();
+  const open = expanded(node);
+  node.style.overflow = "hidden";
+  const grow = node.animate([collapsed(node), open], { duration: 260, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+  node.animate(
+    [{ transform: "scale(0.4)" }, { transform: "scale(1.08)", offset: 0.6 }, { transform: "scale(1)" }],
+    { duration: 420, easing: "ease-out" },
+  );
+  grow.onfinish = grow.oncancel = () => {
+    node.style.overflow = "";
+    done();
+  };
+}
+
+function popOut(el: Element, done: () => void) {
+  const node = el as HTMLElement;
+  if (node.classList.contains("sep")) {
+    window.setTimeout(done, POP_OUT_MS);
+    return;
+  }
+  const open = expanded(node);
+  node.style.overflow = "hidden";
+  const shrink = node.animate(
+    [
+      { ...open, transform: "scale(1)" },
+      { ...collapsed(node), transform: "scale(0.6)" },
+    ],
+    { duration: POP_OUT_MS, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" },
+  );
+  shrink.onfinish = shrink.oncancel = () => done();
+}
+
 function launch(appId: string, openIt: () => void) {
   const win = launched(appId);
   if (win) wm.toggleMinimizeWindow(win.id);
@@ -158,7 +223,7 @@ onMounted(() => {
       >
         <span class="dock-inbox-glyph"><WindowGlyph app="inbox" /></span>
         <span class="dock-inbox-label">Inbox</span>
-        <span v-if="waitingOnMe" class="badge" :title="`${waitingOnMe} things wait on you`">{{ waitingOnMe }}</span>
+        <span v-if="waitingOnMe" :key="waitingOnMe" class="badge pop" :title="`${waitingOnMe} things wait on you`">{{ waitingOnMe }}</span>
       </button>
       <button
         class="btn primary dock-new launcher"
@@ -174,8 +239,8 @@ onMounted(() => {
         <span class="dock-new-label">New topic</span>
       </button>
       <!-- Only the open windows scroll, so the controls on the right stay in reach on a phone. -->
-      <div class="dock-windows">
-        <span v-if="taskbar.length" class="sep" />
+      <TransitionGroup tag="div" class="dock-windows" :css="false" @enter="popIn" @leave="popOut">
+        <span v-if="taskbar.length" key="sep" class="sep" />
         <button
           v-for="win in taskbar"
           :key="win.id"
@@ -187,9 +252,9 @@ onMounted(() => {
         >
           <span class="dock-glyph"><WindowGlyph :app="win.appId" /></span>
           <span class="dock-title">{{ win.title }}</span>
-          <span v-if="unreadFor(win)" class="badge">{{ unreadFor(win) }}</span>
+          <span v-if="unreadFor(win)" :key="unreadFor(win)" class="badge pop">{{ unreadFor(win) }}</span>
         </button>
-      </div>
+      </TransitionGroup>
       <component
         :is="state.me.can_approve ? 'button' : 'span'"
         class="room launcher"
