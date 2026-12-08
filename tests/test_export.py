@@ -56,6 +56,62 @@ def test_pdf_is_a_document(setup):
     assert body.startswith(b"%PDF") and b"/Type /Page" in body
 
 
+def render(text: str) -> list:
+    from reportlab.lib.styles import ParagraphStyle
+
+    export._register_fonts()
+    base = ParagraphStyle("note", fontName="Rec", fontSize=9.5, leading=13.5)
+    return export.MarkdownFlow(lambda s: s, ["ops-agent"]).render(text, base, 400)
+
+
+def paragraphs(flow: list) -> list[str]:
+    from reportlab.platypus import Paragraph
+
+    return [f.text for f in flow if isinstance(f, Paragraph)]
+
+
+def test_pdf_notes_render_markdown_like_the_topic_window():
+    from reportlab.platypus import Preformatted, Table
+
+    flow = render("## Report\n\n- **one**\n- two\n\n```\nnpm run build\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> quoted")
+    texts = paragraphs(flow)
+    assert texts[0] == "Report" and texts[1] == "<b>one</b>" and texts[2] == "two"
+    tables = [f for f in flow if isinstance(f, Table)]
+    assert len(tables) == 3  # the code box, the table and the quote
+    assert isinstance(tables[0]._cellvalues[0][0], Preformatted)
+
+
+def test_pdf_links_show_where_they_go():
+    [text] = paragraphs(render("See [the docs](https://example.com/docs), <https://example.com/a> and https://example.com/b."))
+    assert '<a href="https://example.com/docs"' in text and "(https://example.com/docs)" in text
+    # An address shown as the link's own text is not repeated, and a bare one becomes a link.
+    assert "(https://example.com/a)" not in text and '<a href="https://example.com/b"' in text
+    assert text.endswith("</a>.")
+    [mail] = paragraphs(render("[me](mailto:ops@example.com)"))
+    assert "(ops@example.com)" in mail
+
+
+def test_pdf_notes_never_pass_markup_through():
+    [text] = paragraphs(render('<b onclick="x">hi</b> [bad](javascript:alert(1)) ![pixel](https://example.com/p.png)'))
+    assert "&lt;b onclick" in text and "javascript" in text and 'href="javascript' not in text
+    assert '<a href="https://example.com/p.png"' in text and "<img" not in text
+
+
+def test_pdf_marks_only_members_mentions():
+    [text] = paragraphs(render("@ops-agent and @stranger, ops@example.com, https://example.com/u/@ops-agent"))
+    assert text.count("<b>@ops-agent</b>") == 1
+    assert "@stranger" in text and "<b>@stranger" not in text
+    assert 'href="https://example.com/u/@ops-agent"' in text
+
+
+def test_pdf_with_rich_notes_is_a_document(setup):
+    hub, ada, ops, _ = setup
+    hub.open_topic(ada, "report-1", "Report", "**Ship** it:\n\n- one\n- two", ["ops-agent"])
+    hub.post_note(ops, "report-1", "## Done\n\n| step | ok |\n|---|---|\n| build | yes |\n\n```\nlong " + "x" * 300 + "\n```")
+    body = export.pdf(export.build(hub, ada, "report-1"))
+    assert body.startswith(b"%PDF")
+
+
 def test_only_members_and_approvers_export(setup):
     hub, ada, ops, outsider = setup
     assert export.build(hub, ops, "pricing-page-1203").topic["id"] == "pricing-page-1203"

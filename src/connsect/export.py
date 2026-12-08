@@ -375,13 +375,227 @@ def draw_avatar(c: Any, x: float, y: float, size: float, person: Person, fill: s
     c.restoreState()
 
 
+# Markdown on paper --------------------------------------------------------------------------------
+
+# A bare address in a note becomes a link, as in the topic window. A closing mark that ends a sentence
+# stays out of it.
+BARE_URL = re.compile(r"https?://[^\s<]+[^\s<.,;:!?)\]'\"]")
+MENTION = re.compile(r"(?<![\w.@-])@([a-z0-9][a-z0-9-]*)")
+
+
+def _markdown_parser() -> Any:
+    """The rules the topic window renders notes with (markdown-it, raw HTML off), so paper agrees."""
+    from markdown_it import MarkdownIt
+
+    return MarkdownIt("commonmark", {"html": False, "breaks": True}).enable(["table", "strikethrough"])
+
+
+class MarkdownFlow:
+    """A note's Markdown as reportlab flowables: paragraphs, headings, lists, quotes, code and tables.
+
+    Links keep their address after the text, in grey, so the page shows where each one goes. Images
+    become links, as in the topic window. `clean` drops what the fonts cannot draw."""
+
+    def __init__(self, clean: Any, members: list[str]):
+        self.md = _markdown_parser()
+        self.clean = clean
+        self.members = set(members)
+
+    def render(self, text: str, base: Any, width: float) -> list[Any]:
+        return self._blocks(self.md.parse(text or ""), base, width)
+
+    # Inline ---------------------------------------------------------------------------------------
+
+    def _text(self, raw: str) -> str:
+        """Plain text with its bare addresses as links and the members' @ids marked, as on screen."""
+        info = TONES["info"][0]
+
+        def mentions(part: str) -> str:
+            return MENTION.sub(
+                lambda m: f'<font color="{info}"><b>{m.group(0)}</b></font>' if m.group(1) in self.members else m.group(0),
+                escape(part),
+            )
+
+        text = self.clean(raw)
+        out: list[str] = []
+        at = 0
+        for m in BARE_URL.finditer(text):
+            url = escape(m.group(0))
+            out += [mentions(text[at:m.start()]), f'<a href="{escape(m.group(0), {chr(34): "&quot;"})}" color="{info}">{url}</a>']
+            at = m.end()
+        out.append(mentions(text[at:]))
+        return "".join(out)
+
+    def inline(self, children: list[Any] | None, base: Any) -> str:
+        info = TONES["info"][0]
+        # Recursive has no italic cut: emphasis takes the other voice, casual for agents, linear for people.
+        em_font = "Rec" if base.fontName == "Rec-Casual" else "Rec-Casual"
+        code = f'<font face="Rec-Mono" size="{base.fontSize * 0.88:.1f}" backColor="{PAPER_SUNK}">'
+        out: list[str] = []
+        links: list[tuple[str, list[str]]] = []
+
+        def address(href: str, label: str) -> str:
+            shown = href.removeprefix("mailto:")
+            if not href or label.strip() in (href, shown):
+                return ""
+            return f' <font color="{INK_3}">({escape(self.clean(shown))})</font>'
+
+        for tok in children or []:
+            kind = tok.type
+            if links and kind in ("text", "code_inline"):
+                links[-1][1].append(tok.content)
+            if kind == "text":
+                out.append(self._text(tok.content) if not links else escape(self.clean(tok.content)))
+            elif kind in ("softbreak", "hardbreak"):
+                out.append("<br/>")
+            elif kind in ("strong_open", "strong_close"):
+                out.append("<b>" if kind.endswith("open") else "</b>")
+            elif kind in ("em_open", "em_close"):
+                out.append(f'<font name="{em_font}">' if kind.endswith("open") else "</font>")
+            elif kind in ("s_open", "s_close"):
+                out.append("<strike>" if kind.endswith("open") else "</strike>")
+            elif kind == "code_inline":
+                out.append(f"{code}{escape(self.clean(tok.content))}</font>")
+            elif kind == "link_open":
+                href = str(tok.attrGet("href") or "")
+                links.append((href, []))
+                out.append(f'<a href="{escape(href, {chr(34): "&quot;"})}" color="{info}">')
+            elif kind == "link_close" and links:
+                href, label = links.pop()
+                out.append("</a>" + address(href, "".join(label)))
+            elif kind == "image":
+                src = str(tok.attrGet("src") or "")
+                alt = tok.content or src
+                out.append(f'<a href="{escape(src, {chr(34): "&quot;"})}" color="{info}">{escape(self.clean(alt))}</a>'
+                           + address(src, alt))
+        return "".join(out)
+
+    # Blocks ---------------------------------------------------------------------------------------
+
+    def _blocks(self, tokens: list[Any], base: Any, width: float) -> list[Any]:
+        from reportlab.lib.colors import HexColor
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.platypus import HRFlowable, Paragraph, Preformatted, Table, TableStyle
+
+        flow: list[Any] = []
+        lists: list[dict[str, Any]] = []
+        bullet: str | None = None
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            kind = tok.type
+            indent = 13 * len(lists)
+            if kind in ("bullet_list_open", "ordered_list_open"):
+                lists.append({"ordered": kind == "ordered_list_open", "n": int(tok.attrGet("start") or 1)})
+            elif kind in ("bullet_list_close", "ordered_list_close"):
+                lists.pop()
+            elif kind == "list_item_open" and lists:
+                item = lists[-1]
+                bullet = f"{item['n']}." if item["ordered"] else "•"
+                item["n"] += 1
+            elif kind == "paragraph_open":
+                style = ParagraphStyle(f"p{indent}", parent=base, leftIndent=indent, bulletIndent=max(0, indent - 11),
+                                       bulletFontName=base.fontName, spaceBefore=0, spaceAfter=3.5)
+                flow.append(Paragraph(self.inline(tokens[i + 1].children, base), style, bulletText=bullet))
+                bullet = None
+                i += 2
+            elif kind == "heading_open":
+                size = base.fontSize + {1: 3, 2: 1.5}.get(int(tok.tag[1]), 0.5)
+                style = ParagraphStyle(f"h{tok.tag}", parent=base, fontName="Rec-Bold", fontSize=size,
+                                       leading=size * 1.35, leftIndent=indent, spaceBefore=4, spaceAfter=2.5)
+                flow.append(Paragraph(self.inline(tokens[i + 1].children, base), style))
+                i += 2
+            elif kind in ("fence", "code_block"):
+                size = 7.5
+                inner = width - indent - 14
+                style = ParagraphStyle("code", parent=base, fontName="Rec-Mono", fontSize=size, leading=size * 1.4,
+                                       textColor=HexColor(INK_2))
+                pre = Preformatted(self.clean(tok.content.rstrip("\n")), style, maxLineLength=max(20, int(inner / (size * 0.6))),
+                                   newLineChars="")
+                flow += self._box([[pre]], width - indent, indent, PAPER)
+            elif kind == "hr":
+                flow.append(HRFlowable(width="100%", thickness=0.6, color=HexColor(RULE), spaceBefore=3, spaceAfter=5))
+            elif kind == "blockquote_open":
+                end = self._close(tokens, i)
+                quoted = ParagraphStyle("quote", parent=base, textColor=HexColor(INK_2))
+                inner = self._blocks(tokens[i + 1:end], quoted, width - indent - 12)
+                table = Table([[inner]], colWidths=[width - indent], hAlign="LEFT")
+                table.setStyle(TableStyle([("LINEBEFORE", (0, 0), (0, 0), 2, HexColor(RULE)),
+                                           ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                                           ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+                flow += self._indented(table, indent)
+                i = end
+            elif kind == "table_open":
+                end = self._close(tokens, i)
+                flow += self._indented(self._table(tokens[i + 1:end], base, width - indent), indent)
+                i = end
+            i += 1
+        return flow
+
+    @staticmethod
+    def _close(tokens: list[Any], i: int) -> int:
+        """The index of the token that closes the one opened at i."""
+        depth = 0
+        for j in range(i, len(tokens)):
+            depth += tokens[j].nesting
+            if depth == 0:
+                return j
+        return len(tokens) - 1
+
+    def _table(self, tokens: list[Any], base: Any, width: float) -> Any:
+        from reportlab.lib.colors import HexColor
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.platypus import Paragraph, Table, TableStyle
+
+        cell = ParagraphStyle("cell", parent=base, fontSize=base.fontSize - 1, leading=(base.fontSize - 1) * 1.35,
+                              leftIndent=0, spaceAfter=0)
+        head = ParagraphStyle("head-cell", parent=cell, fontName="Rec-Bold")
+        rows: list[list[Any]] = []
+        header = 0
+        for j, tok in enumerate(tokens):
+            if tok.type == "tr_open":
+                rows.append([])
+            elif tok.type in ("th_open", "td_open") and rows:
+                if tok.type == "th_open" and len(rows) == 1:
+                    header = 1
+                text = self.inline(tokens[j + 1].children if j + 1 < len(tokens) else [], base)
+                rows[-1].append(Paragraph(text, head if tok.type == "th_open" else cell))
+        cols = max((len(r) for r in rows), default=1)
+        rows = [r + [""] * (cols - len(r)) for r in rows]
+        table = Table(rows, colWidths=[width / cols] * cols, repeatRows=header, hAlign="LEFT")
+        style = [("GRID", (0, 0), (-1, -1), 0.5, HexColor(RULE)), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                 ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                 ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6)]
+        if header:
+            style.append(("BACKGROUND", (0, 0), (-1, 0), HexColor(PAPER_SUNK)))
+        table.setStyle(TableStyle(style))
+        return table
+
+    def _box(self, cells: list[list[Any]], width: float, indent: float, back: str) -> list[Any]:
+        from reportlab.lib.colors import HexColor
+        from reportlab.platypus import Table, TableStyle
+
+        table = Table(cells, colWidths=[width], hAlign="LEFT", cornerRadii=[4, 4, 4, 4])
+        table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), HexColor(back)),
+                                   ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+        return self._indented(table, indent)
+
+    @staticmethod
+    def _indented(flowable: Any, indent: float) -> list[Any]:
+        """A block moved in to its list's depth, with the space a paragraph leaves after it."""
+        from reportlab.platypus import Indenter, Spacer
+
+        return [Indenter(left=indent), flowable, Indenter(left=-indent), Spacer(0, 4)]
+
+
 def pdf(t: Transcript) -> bytes:
     from reportlab.lib.colors import HexColor
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.pdfgen.canvas import Canvas
-    from reportlab.platypus import Flowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import Flowable, Indenter, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     glyphs = _register_fonts()
 
@@ -390,7 +604,7 @@ def pdf(t: Transcript) -> bytes:
         return "".join(ch for ch in text if ch in "\n\t" or ord(ch) in glyphs)
 
     def inline(text: str) -> str:
-        """The little Markdown agents write in notes: **bold**, `code` and line breaks."""
+        """Titles and hub event lines: **bold**, `code` and line breaks. Notes go through MarkdownFlow."""
         html = escape(clean(text.strip()))
         html = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", html)
         html = re.sub(r"`([^`\n]+)`", r'<font face="Rec-Mono" size="8.5">\1</font>', html)
@@ -405,13 +619,9 @@ def pdf(t: Transcript) -> bytes:
     s_fact = style("fact", fontSize=8.5, leading=12, textColor=HexColor(INK_2))
     s_label = style("label", fontName="Rec-Bold", fontSize=7.5, leading=12, textColor=HexColor(INK_3))
     s_h2 = style("h2", fontName="Rec-Bold", fontSize=11, leading=15, spaceBefore=12, spaceAfter=6)
-    s_box = style("box", borderPadding=(7, 9, 7, 9), backColor=HexColor(PAPER), borderColor=HexColor(RULE),
-                  borderWidth=0.6, borderRadius=4, spaceBefore=4, spaceAfter=10)
-    s_summary = style("summary", parent=s_box, backColor=HexColor(TONES["success"][1]),
-                      borderColor=HexColor("#b7dfc7"))
     s_head = style("head", fontSize=9, leading=12, textColor=HexColor(INK_3))
-    s_agent = style("agent", leftIndent=30, spaceAfter=7)
-    s_human = style("human", parent=s_agent, fontName="Rec-Casual", fontSize=10)
+    s_agent = style("agent")
+    s_human = style("human", fontName="Rec-Casual", fontSize=10)
     s_sys = style("sys", fontSize=8.5, leading=11.5, textColor=HexColor(INK_2))
     s_detail = style("detail", fontName="Rec-Mono", fontSize=7.5, leading=10.5, textColor=HexColor(INK_2),
                      leftIndent=26, borderPadding=(4, 6, 4, 6), backColor=HexColor(PAPER), spaceBefore=3, spaceAfter=7)
@@ -485,10 +695,22 @@ def pdf(t: Transcript) -> bytes:
     table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                                ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)]))
     story += [Spacer(0, 4), table]
+    # Notes, the goal and the summary are Markdown, rendered as the topic window renders them.
+    width = A4[0] - 36 * mm
+    rich = MarkdownFlow(clean, topic["members"])
+    NOTE_INDENT = 30
+
+    def boxed(text: str, back: str, border: str) -> Table:
+        box = Table([[rich.render(text, s_agent, width - 18)]], colWidths=[width], hAlign="LEFT", cornerRadii=[4] * 4)
+        box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), HexColor(back)), ("BOX", (0, 0), (-1, -1), 0.6, HexColor(border)),
+                                 ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+                                 ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        return box
+
     if topic.get("goal"):
-        story += [Paragraph("Goal", s_h2), Paragraph(inline(topic["goal"]), s_box)]
+        story += [Paragraph("Goal", s_h2), boxed(topic["goal"], PAPER, RULE), Spacer(0, 6)]
     if topic.get("close_summary"):
-        story += [Paragraph("Summary", s_h2), Paragraph(inline(topic["close_summary"]), s_summary)]
+        story += [Paragraph("Summary", s_h2), boxed(topic["close_summary"], TONES["success"][1], "#b7dfc7"), Spacer(0, 6)]
     story.append(Paragraph("Conversation", s_h2))
 
     last_day = None
@@ -505,7 +727,8 @@ def pdf(t: Transcript) -> bytes:
                 head = (f'<font name="Rec-Bold" color="{INK}">{escape(clean(person.name))}</font>'
                         f"   {local:%H:%M}{to}")
                 story.append(Beside(Avatar(person, 22), Paragraph(head, s_head), 8, keep=True))
-            story.append(Paragraph(inline(e.text), s_human if person.kind == "human" else s_agent))
+            body = rich.render(e.text, s_human if person.kind == "human" else s_agent, width - NOTE_INDENT)
+            story += [Indenter(left=NOTE_INDENT), *body, Indenter(left=-NOTE_INDENT), Spacer(0, 3.5)]
             continue
         who = "" if e.actor == "hub" else f"<b>{escape(clean(person.name))}</b> "
         color = TONES[e.tone][0] if e.tone in ("success", "warn", "danger") else INK_2
