@@ -3,6 +3,7 @@ import { computed, nextTick, reactive, ref, watch } from "vue";
 import { api, type Topic } from "../api";
 import { attempt, nameOf, participant, refreshWork, state } from "../state";
 import { label, statusTone, time } from "../format";
+import { plainText } from "../markdown";
 import { open } from "../wm";
 import Avatar from "../components/Avatar.vue";
 import AvatarStack from "../components/AvatarStack.vue";
@@ -167,7 +168,7 @@ watch(
           <span v-if="t.status !== 'open'" class="chip" :class="statusTone(t.status)">{{ t.status }}</span>
           <span v-if="state.unread[t.id]" class="badge" :title="`${state.unread[t.id]} new`">{{ state.unread[t.id] }}</span>
         </span>
-        <span v-if="t.goal" class="muted small ellipsis">{{ t.goal }}</span>
+        <span v-if="t.goal" class="muted small ellipsis">{{ plainText(t.goal) }}</span>
         <span class="topic-row-meta">
           <AvatarStack :ids="agentsIn(t)" :size="24" :max="5" />
           <span class="muted small grow ellipsis">{{ presenceLine(t) }}</span>
@@ -182,7 +183,7 @@ watch(
         <button v-for="t in closedTopics" :key="t.id" class="closed-row" @click="open.topic(t.id, t.title)">
           <span class="grow">
             <span class="closed-row-title ellipsis">{{ t.title }}</span>
-            <span v-if="t.close_summary" class="muted small ellipsis">{{ t.close_summary }}</span>
+            <span v-if="t.close_summary" class="muted small ellipsis">{{ plainText(t.close_summary) }}</span>
           </span>
           <span class="closed-row-side">
             <AvatarStack :ids="agentsIn(t)" :size="18" :max="4" :presence="false" />

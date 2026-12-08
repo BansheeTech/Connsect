@@ -690,6 +690,9 @@ textarea.input {
   color: var(--ink);
   user-select: text;
 }
+.clamp-full.md {
+  white-space: normal;
+}
 /* Replaces Prism's dialog footer, which is not rendered when the footer slot is used. */
 .confirm-message {
   margin: 0;
@@ -829,11 +832,113 @@ textarea.input {
   font-variant-numeric: tabular-nums;
 }
 .note-text {
-  white-space: pre-wrap;
   word-break: break-word;
   max-width: 72ch;
   font-size: 14.5px;
   line-height: 1.55;
+}
+
+/* Markdown written in a topic: sized for a chat, not for a page. */
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md blockquote,
+.md table {
+  margin: 0 0 0.6em;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  margin: 0.8em 0 0.35em;
+  font-size: 1em;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.md h1 {
+  font-size: 1.2em;
+}
+.md h2 {
+  font-size: 1.1em;
+}
+.md ul,
+.md ol {
+  padding-left: 1.4em;
+}
+.md li + li {
+  margin-top: 0.15em;
+}
+.md li > p {
+  margin: 0;
+}
+.md a {
+  color: var(--info);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+.md code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--paper-sunk);
+  font-family: var(--mono);
+  font-variation-settings: var(--monospace);
+  font-size: 0.88em;
+}
+.md pre {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--paper-sunk);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.md pre code {
+  padding: 0;
+  background: none;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+.md blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--rule-strong);
+  color: var(--ink-2);
+}
+.md hr {
+  margin: 0.8em 0;
+  border: none;
+  border-top: 1px solid var(--rule);
+}
+.md table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.md th,
+.md td {
+  padding: 4px 9px;
+  border: 1px solid var(--rule);
+  text-align: left;
+}
+.md th {
+  background: var(--paper-sunk);
+  font-weight: 650;
+}
+.md .mention {
+  color: var(--info);
+  font-weight: 650;
 }
 .ev.mine .note-text {
   color: var(--ink);

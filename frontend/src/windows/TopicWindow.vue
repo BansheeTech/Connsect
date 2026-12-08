@@ -4,6 +4,7 @@ import { api, type HubEvent, type SharedFile, type TopicStatus } from "../api";
 import { attempt, loadTimeline, nameOf, participant, refreshParticipants, refreshTopics, refreshWork, state, toast } from "../state";
 import { copy } from "../connect";
 import { clientLabel, clock, describe, fileSize, label, mentionsIn, statusTone, time } from "../format";
+import { renderMarkdown } from "../markdown";
 import { open, wm } from "../wm";
 import ParticipantPicker from "../components/ParticipantPicker.vue";
 import Avatar from "../components/Avatar.vue";
@@ -580,7 +581,7 @@ watch(adding, (on) => {
                   <span v-if="e.data.mentions?.length" class="ev-to">to {{ e.data.mentions.map((m: string) => nameOf(m)).join(", ") }}</span>
                   <time class="ev-time" :title="e.at">{{ clock(e.at) }}</time>
                 </div>
-                <p class="note-text" :class="kindOf(e.actor) === 'human' ? 'voice-human' : 'voice-agent'">{{ e.data.text }}</p>
+                <div class="note-text md" :class="kindOf(e.actor) === 'human' ? 'voice-human' : 'voice-agent'" v-html="renderMarkdown(e.data.text, members)" />
               </div>
             </li>
             <li v-else class="ev-sys" :class="describe(e, nameOf).tone">

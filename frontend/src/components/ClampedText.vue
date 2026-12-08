@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { plainText } from "../markdown";
 import TextDialog from "./TextDialog.vue";
 
-// Long goals and summaries take a line or two; the whole text opens in a dialog.
+// Long goals and summaries take a line or two, without their Markdown marks; the whole text opens,
+// rendered, in a dialog.
 const props = withDefaults(defineProps<{ text: string; title: string; lines?: number; ownerId?: string }>(), {
   lines: 1,
   ownerId: undefined,
 });
 
+const preview = computed(() => plainText(props.text));
 const el = ref<HTMLElement | null>(null);
 const overflowing = ref(false);
 const open = ref(false);
@@ -32,8 +35,8 @@ watch(
 
 <template>
   <div class="clamp">
-    <div ref="el" class="clamp-text" :style="{ WebkitLineClamp: lines }">{{ text }}</div>
+    <div ref="el" class="clamp-text" :style="{ WebkitLineClamp: lines }">{{ preview }}</div>
     <button v-if="overflowing" type="button" class="link small clamp-more" @click="open = true">View more</button>
-    <TextDialog v-model:visible="open" :text="text" :title="title" :owner-id="ownerId" />
+    <TextDialog v-model:visible="open" :text="text" :title="title" :owner-id="ownerId" markdown />
   </div>
 </template>
