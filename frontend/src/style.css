@@ -2241,6 +2241,13 @@ textarea.input {
 .presence.offline {
   background: #e5484d;
 }
+.who-avatar {
+  position: relative;
+  display: inline-flex;
+}
+.who-presence {
+  display: none;
+}
 .who {
   display: flex;
   align-items: center;
@@ -2673,8 +2680,19 @@ a.btn {
   .dock-new-label,
   .dock-inbox-label,
   .dock-title,
-  .dock-signout {
+  .dock-signout,
+  .dock-presence {
     display: none;
+  }
+  /* Your connection shows as a dot on your own icon, as the agents' do. */
+  .who-presence {
+    display: block;
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 9px;
+    height: 9px;
+    box-shadow: 0 0 0 2px var(--paper);
   }
   .dock-inbox,
   .dock-new {

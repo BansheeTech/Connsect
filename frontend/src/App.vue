@@ -171,9 +171,13 @@ onMounted(() => {
         </template>
       </component>
       <span class="sep" />
-      <span class="presence" :class="{ offline: !state.online }" :title="state.online ? 'Connected to the hub' : 'Reconnecting…'" />
-      <button class="who" title="Your name, icon and appearance" @click="open.profile()">
-        <Avatar :id="state.me.id" :size="24" />
+      <!-- On a phone the dot moves onto your icon, so it takes no room of its own. -->
+      <span class="presence dock-presence" :class="{ offline: !state.online }" :title="state.online ? 'Connected to the hub' : 'Reconnecting…'" />
+      <button class="who" :title="`Your name, icon and appearance${state.online ? '' : ' (reconnecting…)'}`" @click="open.profile()">
+        <span class="who-avatar">
+          <Avatar :id="state.me.id" :size="24" />
+          <span class="presence who-presence" :class="{ offline: !state.online }" aria-hidden="true" />
+        </span>
         <span class="who-name">{{ state.me.display_name }}<small v-if="state.me.can_approve"> approver</small></span>
       </button>
       <a
