@@ -4,6 +4,7 @@ import { api, type HubEvent, type SharedFile, type TopicStatus } from "../api";
 import { attempt, loadTimeline, nameOf, participant, refreshParticipants, refreshTopics, refreshWork, state, toast } from "../state";
 import { copy } from "../connect";
 import { clientLabel, clock, describe, fileSize, label, mentionsIn, statusTone, time } from "../format";
+import { colorOf } from "../identity";
 import { renderMarkdown } from "../markdown";
 import { open, wm } from "../wm";
 import ParticipantPicker from "../components/ParticipantPicker.vue";
@@ -573,15 +574,23 @@ watch(adding, (on) => {
         <ol ref="timelineEl" class="timeline">
           <li v-if="loading" class="empty">Loading…</li>
           <template v-for="(e, i) in events" :key="e.seq">
-            <li v-if="e.type === 'note'" class="ev" :class="{ cont: continues(i), mine: e.actor === me.id }">
-              <div class="ev-mark"><Avatar v-if="!continues(i)" :id="e.actor" :size="32" /></div>
-              <div>
+            <!-- What you write sits on the right; everyone else, with their icon, on the left. -->
+            <li
+              v-if="e.type === 'note'"
+              class="ev"
+              :class="{ cont: continues(i), mine: e.actor === me.id }"
+              :style="{ '--who': colorOf(e.actor, participant(e.actor)?.icon) }"
+            >
+              <div v-if="e.actor !== me.id" class="ev-mark"><Avatar v-if="!continues(i)" :id="e.actor" :size="32" /></div>
+              <div class="ev-body">
                 <div v-if="!continues(i)" class="ev-head">
-                  <span class="ev-name">{{ nameOf(e.actor) }}</span>
+                  <span v-if="e.actor !== me.id" class="ev-name">{{ nameOf(e.actor) }}</span>
                   <span v-if="e.data.mentions?.length" class="ev-to">to {{ e.data.mentions.map((m: string) => nameOf(m)).join(", ") }}</span>
                   <time class="ev-time" :title="e.at">{{ clock(e.at) }}</time>
                 </div>
-                <div class="note-text md" :class="kindOf(e.actor) === 'human' ? 'voice-human' : 'voice-agent'" v-html="renderMarkdown(e.data.text, members)" />
+                <div class="bubble" :title="continues(i) ? clock(e.at) : undefined">
+                  <div class="note-text md" :class="kindOf(e.actor) === 'human' ? 'voice-human' : 'voice-agent'" v-html="renderMarkdown(e.data.text, members)" />
+                </div>
               </div>
             </li>
             <li v-else class="ev-sys" :class="describe(e, nameOf).tone">

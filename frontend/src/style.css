@@ -831,11 +831,63 @@ textarea.input {
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
+/* Notes are bubbles tinted with their author's color. The first of a run has a sharp corner on the
+   author's side, toward the icon; your own sit on the right, with no icon. */
+.ev-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.ev-body .ev-head {
+  align-self: stretch;
+  margin-bottom: 3px;
+}
+.bubble {
+  max-width: min(72ch, 88%);
+  min-width: 0;
+  padding: 7px 12px 8px;
+  border: 1px solid color-mix(in srgb, var(--who) 16%, var(--rule));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--who) 7%, var(--paper-raised));
+  color: var(--ink);
+}
+.ev:not(.cont) .bubble {
+  border-top-left-radius: 4px;
+}
+.ev.mine {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ev.mine .ev-body {
+  align-items: flex-end;
+}
+.ev.mine .ev-head {
+  justify-content: flex-end;
+}
+.ev.mine .ev-time {
+  margin-left: 0;
+}
+.ev.mine .bubble {
+  border-color: color-mix(in srgb, var(--who) 26%, var(--rule));
+  background: color-mix(in srgb, var(--who) 14%, var(--paper-raised));
+}
+.ev.mine:not(.cont) .bubble {
+  border-top-left-radius: 14px;
+  border-top-right-radius: 4px;
+}
+.bubble .md pre,
+.bubble .md code,
+.bubble .md th {
+  background: color-mix(in srgb, var(--who) 8%, var(--paper-sunk));
+}
+.bubble .md pre code {
+  background: none;
+}
+
 .note-text {
   word-break: break-word;
-  max-width: 72ch;
   font-size: 14.5px;
-  line-height: 1.55;
+  line-height: 1.5;
 }
 
 /* Markdown written in a topic: sized for a chat, not for a page. */
@@ -939,9 +991,6 @@ textarea.input {
 .md .mention {
   color: var(--info);
   font-weight: 650;
-}
-.ev.mine .note-text {
-  color: var(--ink);
 }
 
 .ev-sys {
