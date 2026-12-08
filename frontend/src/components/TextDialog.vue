@@ -8,12 +8,9 @@ import { toast } from "../state";
 
 // A long text, whole, with a button to copy it. With `markdown` it is shown rendered; Copy still
 // copies the source.
-const props = withDefaults(defineProps<{ text: string; title: string; ownerId?: string; markdown?: boolean }>(), {
-  ownerId: undefined,
-  markdown: false,
-});
+const props = withDefaults(defineProps<{ text: string; title: string; markdown?: boolean }>(), { markdown: false });
 const visible = defineModel<boolean>("visible", { required: true });
-const { width, onPhone } = useDialogPlacement(visible, 560);
+const { width } = useDialogPlacement(visible, 560);
 
 const copied = ref(false);
 async function copyText() {
@@ -27,8 +24,7 @@ async function copyText() {
   <PrismDialog
     v-model:visible="visible"
     :title="title"
-    :owner-id="onPhone ? undefined : ownerId"
-    :modality="ownerId && !onPhone ? 'window' : 'app'"
+    modality="app"
     :width="width"
     mask-closable
   >

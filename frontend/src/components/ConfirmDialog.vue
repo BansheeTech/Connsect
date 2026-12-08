@@ -3,13 +3,10 @@ import { PrismDialog } from "@prism-wm/vue";
 import { useDialogPlacement } from "../dialog";
 
 // Asks before an action that is hard to take back, in a dialog of the hub rather than the browser's.
-withDefaults(
-  defineProps<{ title: string; message: string; confirmLabel: string; danger?: boolean; ownerId?: string }>(),
-  { danger: false, ownerId: undefined },
-);
+withDefaults(defineProps<{ title: string; message: string; confirmLabel: string; danger?: boolean }>(), { danger: false });
 const emit = defineEmits<{ confirm: [] }>();
 const visible = defineModel<boolean>("visible", { required: true });
-const { width, onPhone } = useDialogPlacement(visible, 420);
+const { width } = useDialogPlacement(visible, 420);
 
 function confirm() {
   visible.value = false;
@@ -21,8 +18,7 @@ function confirm() {
   <PrismDialog
     v-model:visible="visible"
     :title="title"
-    :owner-id="onPhone ? undefined : ownerId"
-    :modality="ownerId && !onPhone ? 'window' : 'app'"
+    modality="app"
     :width="width"
     mask-closable
   >

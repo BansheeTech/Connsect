@@ -528,7 +528,7 @@ watch(adding, (on) => {
           <h2 :title="topic?.title ?? topicId">{{ topic?.title ?? topicId }}</h2>
           <span v-if="topic" class="chip" :class="statusTone(topic.status)">{{ topic.status }}</span>
         </div>
-        <ClampedText v-if="topic?.goal && !headFolded" class="muted" :text="topic.goal" title="Goal" :owner-id="props._windowId" />
+        <ClampedText v-if="topic?.goal && !headFolded" class="muted" :text="topic.goal" title="Goal" />
       </div>
       <AvatarStack v-if="members.length && !headFolded" :ids="members" :size="26" :max="6" />
       <div class="row head-actions">
@@ -618,7 +618,7 @@ watch(adding, (on) => {
                   {{ " " }}<button class="link small" @click="attempt(() => api.downloadFile(describe(e, nameOf).file!))">Download</button>
                 </template>
                 <div v-if="describe(e, nameOf).detail && LONG_TEXT_EVENTS.has(e.type)" class="detail">
-                  <ClampedText :text="describe(e, nameOf).detail!" :title="e.type === 'topic.opened' ? 'Goal' : 'Close summary'" :lines="2" :owner-id="props._windowId" />
+                  <ClampedText :text="describe(e, nameOf).detail!" :title="e.type === 'topic.opened' ? 'Goal' : 'Close summary'" :lines="2" />
                 </div>
                 <pre v-else-if="describe(e, nameOf).detail" class="detail">{{ describe(e, nameOf).detail }}</pre>
               </div>
@@ -703,13 +703,12 @@ watch(adding, (on) => {
             v-model:draft="draft"
             :title="`Note to ${topic?.title ?? topicId}`"
             :sending="sending"
-            :owner-id="props._windowId"
             @send="sendFromDialog"
           />
         </form>
         <div v-else class="closed-banner">
           <b>Closed</b> <span class="muted">{{ time(topic?.closed_at) }}</span>
-          <ClampedText v-if="topic?.close_summary" :text="topic.close_summary" title="Close summary" :owner-id="props._windowId" />
+          <ClampedText v-if="topic?.close_summary" :text="topic.close_summary" title="Close summary" />
         </div>
       </section>
 
@@ -761,7 +760,7 @@ watch(adding, (on) => {
               </svg>
             </button>
           </div>
-          <TextDialog v-model:visible="settingsOpen" :text="settingsText" title="Session settings" :owner-id="props._windowId" />
+          <TextDialog v-model:visible="settingsOpen" :text="settingsText" title="Session settings" />
         </div>
 
         <div class="side-scroll scroll">
@@ -801,7 +800,6 @@ watch(adding, (on) => {
             actionable
             :title="`${nameOf(q.from)} asks you`"
             inbox-label="Answer in Inbox"
-            :owner-id="props._windowId"
             @pick="(o) => act(() => api.answer(q.id, o))"
             @inbox="inInbox({ question: q.id })"
           >
@@ -826,7 +824,6 @@ watch(adding, (on) => {
             actionable
             title="Proposal"
             inbox-label="Vote in Inbox"
-            :owner-id="props._windowId"
             @pick="(o) => act(() => api.vote(p.id, o))"
             @inbox="inInbox({ proposal: p.id })"
           >
@@ -893,7 +890,6 @@ watch(adding, (on) => {
             :message="`${deleting?.name ?? ''} is removed from this topic for everyone, and its agents can no longer read it. This cannot be undone.`"
             confirm-label="Delete"
             danger
-            :owner-id="props._windowId"
             @confirm="deleteFile"
           />
         </section>
@@ -927,7 +923,6 @@ watch(adding, (on) => {
             :message="`${removing ? nameOf(removing) : ''} (@${removing}) leaves this topic. Tasks they claimed go back to the queue, and questions asked to them are cancelled.`"
             confirm-label="Remove"
             danger
-            :owner-id="props._windowId"
             @confirm="removeMember"
           />
         </section>
@@ -961,7 +956,6 @@ watch(adding, (on) => {
               :actionable="false"
               :title="`${nameOf(q.from)} asks ${nameOf(q.to)}`"
               inbox-label="Answer in Inbox"
-              :owner-id="props._windowId"
             >
               <p class="card-head small"><Avatar :id="q.from" :size="20" /><span><b>{{ nameOf(q.from) }}</b> asks {{ nameOf(q.to) }}</span></p>
               <template v-if="cancelLabel(q)" #actions>
@@ -979,7 +973,6 @@ watch(adding, (on) => {
               :actionable="false"
               title="Proposal"
               inbox-label="Vote in Inbox"
-              :owner-id="props._windowId"
             >
               <template #below>
                 <p class="muted small">Policy: {{ p.policy }}</p>

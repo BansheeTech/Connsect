@@ -5,10 +5,7 @@ import TextDialog from "./TextDialog.vue";
 // A question or proposal in a topic's side column. The column is narrow, so the text takes three lines
 // and each option one; when something is cut, a button leads to the whole of it: to the Inbox when
 // the choice is yours to make, to a dialog otherwise.
-const props = withDefaults(
-  defineProps<{ text: string; options: string[]; actionable: boolean; title: string; inboxLabel: string; ownerId?: string }>(),
-  { ownerId: undefined },
-);
+const props = defineProps<{ text: string; options: string[]; actionable: boolean; title: string; inboxLabel: string }>();
 const emit = defineEmits<{ pick: [option: string]; inbox: [] }>();
 
 const root = ref<HTMLElement | null>(null);
@@ -55,6 +52,6 @@ watch(
       </template>
       <slot name="actions" />
     </div>
-    <TextDialog v-model:visible="reading" :text="whole" :title="title" :owner-id="ownerId" />
+    <TextDialog v-model:visible="reading" :text="whole" :title="title" />
   </article>
 </template>

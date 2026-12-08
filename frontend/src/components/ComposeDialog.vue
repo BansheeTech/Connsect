@@ -4,14 +4,11 @@ import { PrismDialog } from "@prism-wm/vue";
 import { useDialogPlacement } from "../dialog";
 
 // Room to write a long note. The draft is the composer's own, so closing the dialog keeps it.
-const props = withDefaults(defineProps<{ title: string; sending?: boolean; ownerId?: string }>(), {
-  sending: false,
-  ownerId: undefined,
-});
+const props = withDefaults(defineProps<{ title: string; sending?: boolean }>(), { sending: false });
 const emit = defineEmits<{ send: [] }>();
 const visible = defineModel<boolean>("visible", { required: true });
 const draft = defineModel<string>("draft", { required: true });
-const { width, onPhone } = useDialogPlacement(visible, 680);
+const { width } = useDialogPlacement(visible, 680);
 
 const field = ref<HTMLTextAreaElement | null>(null);
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -45,8 +42,7 @@ function send() {
   <PrismDialog
     v-model:visible="visible"
     :title="title"
-    :owner-id="onPhone ? undefined : ownerId"
-    :modality="ownerId && !onPhone ? 'window' : 'app'"
+    modality="app"
     :width="width"
   >
     <div class="compose-body">

@@ -5,10 +5,7 @@ import TextDialog from "./TextDialog.vue";
 
 // Long goals and summaries take a line or two, without their Markdown marks; the whole text opens,
 // rendered, in a dialog.
-const props = withDefaults(defineProps<{ text: string; title: string; lines?: number; ownerId?: string }>(), {
-  lines: 1,
-  ownerId: undefined,
-});
+const props = withDefaults(defineProps<{ text: string; title: string; lines?: number }>(), { lines: 1 });
 
 const preview = computed(() => plainText(props.text));
 const el = ref<HTMLElement | null>(null);
@@ -37,6 +34,6 @@ watch(
   <div class="clamp">
     <div ref="el" class="clamp-text" :style="{ WebkitLineClamp: lines }">{{ preview }}</div>
     <button v-if="overflowing" type="button" class="link small clamp-more" @click="open = true">View more</button>
-    <TextDialog v-model:visible="open" :text="text" :title="title" :owner-id="ownerId" markdown />
+    <TextDialog v-model:visible="open" :text="text" :title="title" markdown />
   </div>
 </template>
