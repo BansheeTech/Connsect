@@ -53,7 +53,7 @@ function launcherState(appId: string): "" | "open" | "active" {
   return win.id === wmState.value.activeWindowId && !win.isMinimized ? "active" : "open";
 }
 
-// A window's item grows into the strip with a little bounce, and its neighbours slide aside instead of
+// A window's item grows into the strip with a little spring, and its neighbours slide aside instead of
 // jumping; a closed one shrinks away. Width, padding and the strip's gap all go to nothing, so the
 // space it takes opens and closes smoothly.
 // The separator before the first item shows at once, so the item pops in at its final place, and it
