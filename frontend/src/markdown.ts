@@ -1,3 +1,4 @@
+import DOMPurify from "dompurify";
 import MarkdownIt from "markdown-it";
 
 // What people and agents write in a topic, rendered as Markdown. The text comes from any participant,
@@ -36,6 +37,32 @@ md.inline.ruler.before("emphasis", "mention", (state, silent) => {
 });
 md.renderer.rules.mention = (tokens, idx) => `<span class="mention">@${md.utils.escapeHtml(tokens[idx].content)}</span>`;
 
+// A second wall behind markdown-it: whatever it renders passes through DOMPurify, kept to the tags and
+// attributes Markdown produces. If a rule above, or markdown-it itself, ever lets markup through, it
+// still cannot run code, load anything, or dress up as the app's own controls.
+const purify = DOMPurify(window);
+const SAFE_CLASS = /^(mention|language-[\w-]+)$/;
+purify.addHook("uponSanitizeAttribute", (_node, data) => {
+  if (data.attrName === "class" && !SAFE_CLASS.test(data.attrValue)) data.keepAttr = false;
+});
+purify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A") {
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noopener noreferrer");
+  }
+});
+const PURIFY = {
+  ALLOWED_TAGS: [
+    "p", "br", "strong", "em", "s", "code", "pre", "blockquote", "ul", "ol", "li", "hr", "a", "span",
+    "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td",
+  ],
+  ALLOWED_ATTR: ["href", "target", "rel", "class", "start"],
+};
+
+export function sanitize(html: string): string {
+  return purify.sanitize(html, PURIFY);
+}
+
 // The timeline renders again on every event; the same note keeps its HTML.
 const cache = new Map<string, string>();
 const CACHE_SIZE = 600;
@@ -44,7 +71,7 @@ export function renderMarkdown(text: string, members?: string[]): string {
   const key = `${members?.join(" ") ?? ""}\u0000${text}`;
   let html = cache.get(key);
   if (html === undefined) {
-    html = md.render(text, { members });
+    html = sanitize(md.render(text, { members }));
     if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value!);
     cache.set(key, html);
   }
