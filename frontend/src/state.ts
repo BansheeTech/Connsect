@@ -18,8 +18,7 @@ export const state = reactive({
   unread: {} as Record<string, number>,
   // A question or proposal the Inbox scrolls to and marks; `n` makes asking twice for one count.
   inboxFocus: null as { question?: number; proposal?: number; n: number } | null,
-  toast: "",
-  toastKind: "error" as "error" | "done",
+  toasts: [] as Toast[],
   sourceUrl: "",
   firstRun: false,
   docker: false,
@@ -43,12 +42,31 @@ let feedAbort: AbortController | null = null;
 let workTimer: number | undefined;
 let topicsTimer: number | undefined;
 
-export function toast(message: string, kind: "error" | "done" = "error") {
-  state.toast = message;
-  state.toastKind = kind;
-  window.setTimeout(() => {
-    if (state.toast === message) state.toast = "";
-  }, 5000);
+// Short notices, stacked in a corner. `n` counts repeats: the same notice again restarts its time
+// instead of stacking a copy.
+export interface Toast {
+  id: number;
+  message: string;
+  kind: "error" | "done";
+  n: number;
+}
+
+const TOASTS_MAX = 4;
+let toastId = 0;
+
+export function toast(message: string, kind: Toast["kind"] = "error") {
+  const same = state.toasts.find((t) => t.message === message && t.kind === kind);
+  if (same) {
+    same.n++;
+    return;
+  }
+  state.toasts.push({ id: ++toastId, message, kind, n: 0 });
+  if (state.toasts.length > TOASTS_MAX) state.toasts.shift();
+}
+
+export function dismissToast(id: number) {
+  const i = state.toasts.findIndex((t) => t.id === id);
+  if (i >= 0) state.toasts.splice(i, 1);
 }
 
 export async function attempt(fn: () => Promise<unknown>): Promise<boolean> {

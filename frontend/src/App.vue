@@ -17,6 +17,7 @@ import AgentsWindow from "./windows/AgentsWindow.vue";
 import ProfileWindow from "./windows/ProfileWindow.vue";
 import Avatar from "./components/Avatar.vue";
 import AvatarStack from "./components/AvatarStack.vue";
+import Toasts from "./components/Toasts.vue";
 import BrandMark from "./components/BrandMark.vue";
 import WindowGlyph from "./components/WindowGlyph.vue";
 
@@ -205,13 +206,5 @@ onMounted(() => {
     </nav>
   </template>
 
-  <div
-    v-if="state.toast"
-    class="toast"
-    :class="state.toastKind"
-    :role="state.toastKind === 'error' ? 'alert' : 'status'"
-    @click="state.toast = ''"
-  >
-    {{ state.toast }}
-  </div>
+  <Toasts />
 </template>

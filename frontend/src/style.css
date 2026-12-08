@@ -2533,27 +2533,121 @@ a.btn {
   color: var(--info);
   font-weight: 600;
 }
-.toast {
+/* Notices stack in the top right corner, in the dock's glass, newest on top. */
+.toasts {
   position: fixed;
-  left: 50%;
-  bottom: 72px;
+  top: 12px;
+  right: 12px;
   z-index: 3000;
-  transform: translateX(-50%);
-  max-width: min(560px, calc(100vw - 32px));
-  padding: 11px 16px 11px 14px;
-  border-radius: 12px;
-  background: #141a22;
-  color: #f6f7f9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 24px));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+.toast {
+  --tone: var(--live);
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 11px 10px 13px 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  background: rgba(16, 20, 26, 0.9);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  color: #eef1f4;
   font-size: 13px;
-  box-shadow:
-    inset 3px 0 0 #e5484d,
-    0 16px 40px rgba(0, 0, 0, 0.5);
+  line-height: 1.45;
+  pointer-events: auto;
+}
+.toast.error {
+  --tone: #ff6b6b;
+}
+.toast-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--tone) 18%, transparent);
+  color: var(--tone);
+}
+.toast-text {
+  margin: 0;
+  padding-top: 2px;
+  word-break: break-word;
+}
+.toast-close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(238, 241, 244, 0.5);
   cursor: pointer;
 }
-.toast.done {
-  box-shadow:
-    inset 3px 0 0 var(--live),
-    0 16px 40px rgba(0, 0, 0, 0.5);
+.toast-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #eef1f4;
+}
+/* How long the notice has left. It stops while the pointer is on the notice. */
+.toast-life {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--tone);
+  opacity: 0.7;
+  transform-origin: left;
+  animation: toast-life var(--life) linear forwards;
+}
+.toast:hover .toast-life {
+  animation-play-state: paused;
+}
+@keyframes toast-life {
+  to {
+    transform: scaleX(0);
+  }
+}
+.toast-enter-active,
+.toast-leave-active,
+.toast-move {
+  transition:
+    transform 260ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 200ms ease;
+}
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateX(28px) scale(0.97);
+}
+.toast-leave-active {
+  position: absolute;
+  width: 100%;
+}
+/* On a phone they take the width of the screen and drop in from the top. */
+@media (max-width: 768px) {
+  .toasts {
+    top: calc(env(safe-area-inset-top) + 8px);
+    right: 8px;
+    width: calc(100vw - 16px);
+  }
+  .toast-enter-from,
+  .toast-leave-to {
+    transform: translateY(-14px) scale(0.97);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2576,6 +2670,10 @@ a.btn {
   }
   .note-text.revealing .w {
     animation: word-in 300ms ease-out var(--d, 0ms) both !important;
+  }
+  /* A notice leaves when its bar runs out, so the bar must run. */
+  .toast-life {
+    animation: toast-life var(--life) linear forwards !important;
   }
 }
 
