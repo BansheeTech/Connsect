@@ -9,6 +9,9 @@ export default defineConfig({
   build: {
     outDir: fileURLToPath(new URL("../src/connsect/web", import.meta.url)),
     emptyOutDir: true,
+    // The topic room carries Three.js (about 560 kB) in a chunk of its own, loaded only when a room
+    // opens; the main bundle stays as it was.
+    chunkSizeWarningLimit: 640,
   },
   server: {
     proxy: {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from "vue";
 import { PrismWindowManager, useWindowManager, type WindowState } from "@prism-wm/vue";
 import { DOCK_HEIGHT, focusedTopic, open, wm } from "./wm";
 import { boot, loadHealth, signOut, state } from "./state";
@@ -19,6 +19,7 @@ import Avatar from "./components/Avatar.vue";
 import AvatarStack from "./components/AvatarStack.vue";
 import Toasts from "./components/Toasts.vue";
 import BrandMark from "./components/BrandMark.vue";
+import RoomTuning from "./components/RoomTuning.vue";
 import DeskArt from "./components/DeskArt.vue";
 import WindowGlyph from "./components/WindowGlyph.vue";
 
@@ -32,6 +33,9 @@ const COMPONENTS = {
   "new-task": NewTaskWindow,
   propose: ProposeWindow,
   "close-topic": CloseTopicWindow,
+  // The room brings Three.js along, so it loads the first time one opens, not with the app; static
+  // shows meanwhile.
+  room: defineAsyncComponent({ loader: () => import("./windows/RoomWindow.vue"), loadingComponent: RoomTuning, delay: 0 }),
 } as const;
 
 const resolve = (win: WindowState) => COMPONENTS[win.appId as keyof typeof COMPONENTS];

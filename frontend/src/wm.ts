@@ -14,6 +14,7 @@ const APPS: Record<string, { defaultWidth: number; defaultHeight: number; minWid
   "close-topic": { defaultWidth: 480, defaultHeight: 380, minWidth: 400, minHeight: 300 },
   agents: { defaultWidth: 640, defaultHeight: 660, minWidth: 460, minHeight: 420 },
   profile: { defaultWidth: 540, defaultHeight: 560, minWidth: 420, minHeight: 380 },
+  room: { defaultWidth: 940, defaultHeight: 660, minWidth: 460, minHeight: 400 },
 };
 
 export const wm = createWindowManager({
@@ -44,6 +45,8 @@ export const open = {
     wm.openWindow("close-topic", { title: `Close · ${topicId}`, ...centered(480, 380), data: { module: `close:${topicId}`, topicId } }),
   agents: () => wm.openWindow("agents", { title: "Agents", ...centered(640, 660), data: { module: "agents" } }),
   profile: () => wm.openWindow("profile", { title: "You", ...centered(540, 560), data: { module: "profile" } }),
+  room: (topicId: string, title: string) =>
+    wm.openWindow("room", { title: `Room · ${title}`, ...centered(940, 660), data: { module: `room:${topicId}`, topicId } }),
 };
 
 export function focusedTopic(): string | null {

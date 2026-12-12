@@ -1455,8 +1455,16 @@ textarea.input {
     background-color 0.15s ease,
     border-color 0.15s ease;
 }
-.tab .count {
-  margin-left: 4px;
+.tab {
+  gap: 5px;
+}
+.tab svg {
+  flex: none;
+}
+/* The open tab takes the room its name needs; the others share what is left. */
+.tab.on {
+  flex: 0 0 auto;
+  padding-inline: 10px;
 }
 .tab:hover {
   color: var(--ink);
@@ -1473,7 +1481,6 @@ textarea.input {
 .tab-dot {
   width: 6px;
   height: 6px;
-  margin-left: 5px;
   border-radius: 50%;
   background: var(--info);
 }
@@ -2642,6 +2649,311 @@ button.role-chip:hover {
   height: 100%;
   display: grid;
   place-items: center;
+}
+
+/* A topic's room: the 3D board fills the window, the last few happenings sit under it in words. */
+.room-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: radial-gradient(90% 70% at 50% 35%, var(--paper-raised), var(--paper) 75%);
+}
+.room-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.room-stage canvas {
+  display: block;
+}
+/* Static over a room that is not drawn: coarse grain, scan lines, a dark edge, and the notice in the
+   corner, blinking as on an old monitor. */
+.tv-noise {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  background: #111;
+}
+.tv-noise canvas {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  opacity: 0.85;
+}
+.tv-noise::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 2px, rgb(0 0 0 / 0.28) 2px 3px),
+    radial-gradient(120% 100% at 50% 50%, transparent 55%, rgb(0 0 0 / 0.6));
+  pointer-events: none;
+}
+.tv-noise-label {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 0.78);
+  color: #fff;
+  font-family: var(--mono);
+  font-variation-settings: var(--monospace);
+  font-size: 13px;
+  font-weight: 760;
+  letter-spacing: 0.12em;
+  text-shadow: 0 0 6px rgb(255 255 255 / 0.5);
+}
+/* A recording light that blinks, the words steady. */
+.tv-noise-label::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff3b30;
+  box-shadow: 0 0 6px #ff3b30;
+  animation: signal-blink 1.2s steps(1) infinite;
+}
+.room-view.compact .tv-noise-label {
+  top: 7px;
+  right: 8px;
+  gap: 5px;
+  padding: 2px 6px;
+  font-size: 10px;
+}
+.room-view.compact .tv-noise-label::before {
+  width: 6px;
+  height: 6px;
+}
+/* The picture comes through: the static flares up and fades away. */
+.tv-static-leave-active {
+  animation: tv-tuned 0.55s ease-out forwards;
+}
+@keyframes tv-tuned {
+  0% {
+    opacity: 1;
+    filter: brightness(1);
+  }
+  30% {
+    opacity: 1;
+    filter: brightness(2.2);
+  }
+  100% {
+    opacity: 0;
+    filter: brightness(1.4);
+  }
+}
+@keyframes signal-blink {
+  50% {
+    opacity: 0.15;
+  }
+}
+/* The room as the first tab of a topic's side column: the board alone, framed like the cards. */
+.room-view.compact {
+  height: 200px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  overflow: hidden;
+}
+/* Too small for names: the figures go by their color and sigil, and still speak in bubbles. */
+.room-view.compact .room-name {
+  display: none;
+}
+/* In the room's lower right corner, over the floor's empty edge. */
+.room-tab {
+  position: relative;
+}
+.room-open {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 3;
+  gap: 5px;
+  background: color-mix(in srgb, var(--paper-raised) 90%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+/* Its own layer, so the words sort among themselves and stay under the static when there is any. */
+.room-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.room-name {
+  margin-top: 6px;
+  padding: 1px 7px 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--paper-raised) 88%, transparent);
+  box-shadow: 0 0 0 1px var(--rule);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: opacity 250ms ease;
+}
+.room-name.listening::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 5px 1px 0;
+  border-radius: 50%;
+  background: var(--live);
+  vertical-align: middle;
+}
+.room-name.asleep {
+  opacity: 0.55;
+}
+/* A figure standing idle keeps its name to itself: it fades in when it moves, does something or is
+   pointed at, and fades out, more slowly, a moment after. */
+.room-name.quiet {
+  opacity: 0;
+  transition-duration: 700ms;
+}
+/* Working on a task: how far it has got fills a line along the bottom of its name. */
+.room-name.working {
+  position: relative;
+  overflow: hidden;
+}
+.room-name.working::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: calc(var(--value, 0) * 100%);
+  min-width: 4px;
+  height: 2.5px;
+  background: var(--ok);
+  transition: width 600ms ease;
+}
+/* What a figure says: a paper bubble with an icon, and a word or two when there is one. */
+.room-bubble {
+  --tone: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  padding: 4px 9px 4px 6px;
+  border-radius: 11px 11px 11px 3px;
+  background: var(--paper-raised);
+  box-shadow:
+    0 0 0 1.5px var(--tone),
+    0 6px 14px rgba(6, 9, 14, 0.18);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  transform-origin: 20% 100%;
+  animation: bubble-pop 360ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.room-bubble.info {
+  --tone: var(--info);
+}
+.room-bubble.ok {
+  --tone: var(--ok);
+}
+.room-bubble.warn {
+  --tone: var(--wait);
+}
+.room-bubble.bad {
+  --tone: var(--bad);
+}
+.room-bubble svg {
+  width: 15px;
+  height: 15px;
+  fill: var(--tone);
+  stroke: var(--tone);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@keyframes bubble-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4) translateY(6px);
+  }
+}
+/* Asleep: three z's float up, one after another. */
+.room-zzz {
+  display: flex;
+  gap: 1px;
+  color: var(--ink-3);
+  font-weight: 760;
+  font-variation-settings: var(--casual);
+}
+.room-zzz span {
+  animation: zzz 2.4s ease-in-out infinite both;
+}
+.room-zzz span:nth-child(1) {
+  font-size: 11px;
+}
+.room-zzz span:nth-child(2) {
+  font-size: 14px;
+  animation-delay: 0.4s;
+}
+.room-zzz span:nth-child(3) {
+  font-size: 17px;
+  animation-delay: 0.8s;
+}
+@keyframes zzz {
+  0% {
+    opacity: 0.3;
+    transform: translateY(6px);
+  }
+  30%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.3;
+    transform: translateY(-10px);
+  }
+}
+.room-log {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 9px 14px 11px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper);
+  list-style: none;
+}
+.room-log-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ink-2);
+}
+.room-log-line:first-child {
+  color: var(--ink);
+}
+.room-log-line time {
+  margin-left: auto;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+/* In a narrow room the figures stand closer on screen, so their names and words get smaller. */
+.room-view {
+  container-type: inline-size;
+}
+@container (max-width: 560px) {
+  .room-name,
+  .room-bubble {
+    padding: 1px 5px 1px;
+    font-size: 9.5px;
+  }
+  .room-bubble svg {
+    width: 12px;
+    height: 12px;
+  }
 }
 
 /* The desk behind the windows: the mark, faint, in the middle of the room above the dock, and the

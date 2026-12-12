@@ -34,6 +34,12 @@ defineProps<{ app: string; size?: number }>();
       <path d="M4 2.5h5.5L12 5v8.5H4Z" />
       <path d="M6 7.5h4M6 10h4" />
     </template>
+    <template v-else-if="app === 'room'">
+      <!-- A tile of the room's floor, seen at an angle, with a figure on it. -->
+      <path d="M8 8.6 14 11.3 8 14 2 11.3Z" />
+      <rect x="5.6" y="2.2" width="4.8" height="4.8" rx="1.3" />
+      <path d="M6.9 7v2.2M9.1 7v2.2" />
+    </template>
     <template v-else-if="app === 'close-topic'">
       <circle cx="8" cy="8" r="5.5" />
       <path d="m5.8 8.1 1.5 1.5 3-3" />

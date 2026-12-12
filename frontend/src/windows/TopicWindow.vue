@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { api, type HubEvent, type SharedFile, type TopicStatus } from "../api";
 import { attempt, loadTimeline, nameOf, participant, refreshParticipants, refreshTopics, refreshWork, state, toast } from "../state";
 import { copy } from "../connect";
@@ -11,6 +11,7 @@ import { renderMarkdown } from "../markdown";
 import { open, wm } from "../wm";
 import ParticipantPicker from "../components/ParticipantPicker.vue";
 import Avatar from "../components/Avatar.vue";
+import LineIcon from "../components/LineIcon.vue";
 import AvatarStack from "../components/AvatarStack.vue";
 import ClampedText from "../components/ClampedText.vue";
 import SideChoice from "../components/SideChoice.vue";
@@ -18,8 +19,31 @@ import CancelQuestion from "../components/CancelQuestion.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
 import TextDialog from "../components/TextDialog.vue";
 import ComposeDialog from "../components/ComposeDialog.vue";
+import RoomTuning from "../components/RoomTuning.vue";
+import { useWindowManager } from "@prism-wm/vue";
+
+// The room carries Three.js: it loads the first time a room is shown, not with the app, and shows
+// static meanwhile.
+const RoomView = defineAsyncComponent({
+  loader: () => import("../components/RoomView.vue"),
+  loadingComponent: { render: () => h(RoomTuning, { compact: true }) },
+  delay: 0,
+});
 
 const props = defineProps<{ topicId: string; _windowId?: string }>();
+// Only the window in front draws its room live; the others show static until they come forward. A
+// dialog over it does not count: the window it came from stays in front.
+const wmState = useWindowManager(wm);
+const frontWindow = ref<string | null>(null);
+watch(
+  () => wmState.value.activeWindowId,
+  (id) => {
+    const win = wmState.value.windows.find((w) => w.id === id);
+    if (win?.kind !== "dialog") frontWindow.value = id;
+  },
+  { immediate: true },
+);
+const inFront = computed(() => !props._windowId || frontWindow.value === props._windowId);
 // The goal and the close summary are already in the window; in the timeline they stay short.
 const LONG_TEXT_EVENTS = new Set(["topic.opened", "topic.closed"]);
 
@@ -288,17 +312,30 @@ function memberDetails(m: Member): string {
   return [clientLabel(m.client), presence].filter(Boolean).join(" · ");
 }
 
-// The side column: a tools row, what waits on you, and the rest of the topic in tabs.
-type SideTab = "tasks" | "files" | "members" | "activity";
-const TABS: { id: SideTab; label: string }[] = [
-  { id: "tasks", label: "Tasks" },
-  { id: "files", label: "Files" },
-  { id: "members", label: "Members" },
-  { id: "activity", label: "Activity" },
+// The side column: a tools row, what waits on you, and the rest of the topic in tabs. Five tabs do not
+// fit the column with their names, so each shows its icon and count, and the open one its name too.
+// The room comes first: it is the topic at a glance.
+type SideTab = "room" | "tasks" | "files" | "members" | "activity";
+const TABS: { id: SideTab; label: string; icon: string[] }[] = [
+  {
+    id: "room",
+    label: "Room",
+    icon: ["M8 8.6 14 11.3 8 14 2 11.3Z", "M6.9 2.2h2.2a1.3 1.3 0 0 1 1.3 1.3v2.2a1.3 1.3 0 0 1-1.3 1.3H6.9a1.3 1.3 0 0 1-1.3-1.3V3.5a1.3 1.3 0 0 1 1.3-1.3Z", "M6.9 7v2.2M9.1 7v2.2"],
+  },
+  { id: "tasks", label: "Tasks", icon: ["m2.5 4 1.2 1.2L6 3", "m2.5 10 1.2 1.2L6 9", "M8.5 4.5h5M8.5 10.5h5"] },
+  { id: "files", label: "Files", icon: ["M4 2.5h5.5L12 5v8.5H4Z", "M9.5 2.5V5H12"] },
+  {
+    id: "members",
+    label: "Members",
+    icon: ["M6 7.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4Z", "M1.8 13c.4-2.3 2-3.6 4.2-3.6s3.8 1.3 4.2 3.6", "M10.6 3a2.2 2.2 0 0 1 0 4.2", "M12 9.6c1.2.4 2 1.6 2.2 3.4"],
+  },
+  { id: "activity", label: "Activity", icon: ["M1.5 8h3l1.8-4 3.4 8 1.8-4h3"] },
 ];
+// A box with an arrow out of its corner: the room in a window of its own.
+const OPEN_APART = ["M9.5 2.5h4v4", "M13.5 2.5 8 8", "M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"];
 const TAB_KEY = "connsect.side-tab";
 const storedTab = localStorage.getItem(TAB_KEY);
-const sideTab = ref<SideTab>(TABS.some((t) => t.id === storedTab) ? (storedTab as SideTab) : "tasks");
+const sideTab = ref<SideTab>(TABS.some((t) => t.id === storedTab) ? (storedTab as SideTab) : "room");
 // The new tab's content comes in from the side the tab is on.
 const tabMotion = ref("tab-right");
 watch(sideTab, (tab, before) => {
@@ -333,7 +370,7 @@ const openTasks = computed(() => (status.value?.tasks ?? []).filter((t) => t.sta
 function tabCount(tab: SideTab): number {
   const s = status.value;
   if (!s) return 0;
-  return { tasks: openTasks.value, files: s.files.length, members: 0, activity: activityCount.value }[tab];
+  return { room: 0, tasks: openTasks.value, files: s.files.length, members: 0, activity: activityCount.value }[tab];
 }
 
 // Files that arrived while another tab was open mark the Files tab until it is opened.
@@ -840,16 +877,32 @@ watch(adding, (on) => {
             class="tab"
             :class="{ on: sideTab === t.id }"
             :aria-selected="sideTab === t.id"
+            :aria-label="t.label"
+            :title="sideTab === t.id ? undefined : t.label"
             @click="sideTab = t.id"
           >
-            {{ t.label }}<span v-if="tabCount(t.id)" class="count">{{ tabCount(t.id) }}</span><span v-if="t.id === 'files' && filesUnseen" class="tab-dot" title="New files" />
+            <LineIcon :paths="t.icon" :size="15" />
+            <span v-if="sideTab === t.id" class="tab-label">{{ t.label }}</span>
+            <span v-if="tabCount(t.id)" class="count">{{ tabCount(t.id) }}</span><span v-if="t.id === 'files' && filesUnseen" class="tab-dot" title="New files" />
           </button>
         </div>
 
         <div class="tab-panel" role="tabpanel">
         <Transition :name="tabMotion" mode="out-in">
         <div :key="sideTab" class="tab-content">
-        <section v-if="sideTab === 'tasks'" class="block">
+        <section v-if="sideTab === 'room'" class="block room-tab">
+          <RoomView :topic-id="topicId" compact :live="inFront" />
+          <button
+            type="button"
+            class="btn small room-open"
+            title="Open the room in a window of its own"
+            @click="open.room(topicId, topic?.title ?? topicId)"
+          >
+            <LineIcon :paths="OPEN_APART" :size="13" />
+            Open
+          </button>
+        </section>
+        <section v-else-if="sideTab === 'tasks'" class="block">
           <p v-if="!status.tasks.length" class="muted small">No tasks yet. Queue one with New task, at the top of the window.</p>
           <button v-for="t in status.tasks" :key="t.id" class="list-item compact" @click="open.task(t.id, t.title)">
             <Avatar v-if="t.claimed_by" :id="t.claimed_by" :size="22" :presence="false" />
