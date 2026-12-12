@@ -57,7 +57,7 @@ function details(p: Participant): string {
 
 <template>
   <div class="picker">
-    <div class="row between">
+    <div class="row between picker-head">
       <span class="muted small">{{ modelValue.length ? `${modelValue.length} selected` : "Nobody selected" }}</span>
       <div class="row">
         <button v-if="onlineAgents.length" type="button" class="link small" @click="selectOnline">All connected agents</button>
@@ -70,9 +70,9 @@ function details(p: Participant): string {
       <label v-for="p in g.items" :key="p.id" class="picker-row" :class="{ selected: modelValue.includes(p.id) }">
         <input type="checkbox" :checked="modelValue.includes(p.id)" @change="toggle(p.id)" />
         <Avatar :id="p.id" :size="28" presence />
-        <span class="grow">
+        <span class="grow picker-who">
           <b>{{ p.display_name }}</b>
-          <span v-if="p.display_name !== p.id" class="muted small"> @{{ p.id }}</span>
+          <span v-if="p.display_name !== p.id" class="muted small picker-id"> @{{ p.id }}</span>
           <span class="muted small block-line">{{ details(p) }}</span>
         </span>
         <span v-if="p.listening" class="chip success">listening</span>

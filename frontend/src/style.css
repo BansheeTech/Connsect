@@ -1808,6 +1808,32 @@ textarea.input {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  container-type: inline-size;
+}
+.picker-head {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.picker-who {
+  min-width: 0;
+}
+/* Narrow, as in a topic's side column: each part of a row on its own line, the id cut short, and
+   no "listening" chip (the avatar's dot says it). */
+@container (max-width: 340px) {
+  .picker-row {
+    gap: 8px;
+    padding: 8px;
+  }
+  .picker-row .chip {
+    display: none;
+  }
+  .picker-who b,
+  .picker-id {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 .picker-group {
   display: flex;
