@@ -1,22 +1,25 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, toRef, watch } from "vue";
 import { nameOf } from "../state";
 import { clock } from "../format";
 import Avatar from "./Avatar.vue";
 import TvNoise from "./TvNoise.vue";
 import { closeRoom, openRoom } from "../room/session";
 import { StageView } from "../room/view";
+import { useLiveView } from "../room/live";
 
 // A view of a topic's room: its agents as figures on a board, acting out what happens in the topic
 // as it happens; people watch it from the front. Every view of a topic shows the same room (the side
 // column's and a window's alike). In its own window it carries, under the board, the last few things
 // that happened in words, so the room can be read too; `compact`, it is the board alone.
 
-// A browser keeps only so many 3D contexts, so a view draws only while `live` (the side column's
-// room while its window is in front); otherwise it lets its context go and shows static, as does a
-// view whose context the browser takes back. Its room goes on meanwhile.
-const props = withDefaults(defineProps<{ topicId: string; compact?: boolean; live?: boolean }>(), { compact: false, live: true });
+// A browser keeps only so many 3D contexts, so a view draws only while it is among the views that
+// came forward last (`front`: its window is in front; see room/live.ts); otherwise it lets its
+// context go and shows static, as does a view whose context the browser takes back. Its room goes on
+// meanwhile.
+const props = withDefaults(defineProps<{ topicId: string; compact?: boolean; front?: boolean }>(), { compact: false, front: true });
 const emit = defineEmits<{ title: [title: string] }>();
+const live = useLiveView(toRef(props, "front"));
 
 const host = ref<HTMLElement | null>(null);
 const room = openRoom(props.topicId);
@@ -64,13 +67,10 @@ function tuneOut() {
   view = null;
 }
 
-watch(
-  () => props.live,
-  (live) => (live ? tuneIn() : tuneOut()),
-);
+watch(live, (on) => (on ? tuneIn() : tuneOut()));
 
 onMounted(() => {
-  if (props.live) tuneIn();
+  if (live.value) tuneIn();
 });
 
 onUnmounted(() => {

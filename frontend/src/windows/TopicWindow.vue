@@ -20,7 +20,7 @@ import ConfirmDialog from "../components/ConfirmDialog.vue";
 import SettingsDialog from "../components/SettingsDialog.vue";
 import ComposeDialog from "../components/ComposeDialog.vue";
 import RoomTuning from "../components/RoomTuning.vue";
-import { useWindowManager } from "@prism-wm/vue";
+import { useInFront } from "../room/live";
 
 // The room carries Three.js: it loads the first time a room is shown, not with the app, and shows
 // static meanwhile.
@@ -31,19 +31,8 @@ const RoomView = defineAsyncComponent({
 });
 
 const props = defineProps<{ topicId: string; _windowId?: string }>();
-// Only the window in front draws its room live; the others show static until they come forward. A
-// dialog over it does not count: the window it came from stays in front.
-const wmState = useWindowManager(wm);
-const frontWindow = ref<string | null>(null);
-watch(
-  () => wmState.value.activeWindowId,
-  (id) => {
-    const win = wmState.value.windows.find((w) => w.id === id);
-    if (win?.kind !== "dialog") frontWindow.value = id;
-  },
-  { immediate: true },
-);
-const inFront = computed(() => !props._windowId || frontWindow.value === props._windowId);
+// The room in the side column draws while this window is among the last to come forward (room/live.ts).
+const inFront = useInFront(() => props._windowId);
 // The goal and the close summary are already in the window; in the timeline they stay short.
 const LONG_TEXT_EVENTS = new Set(["topic.opened", "topic.closed"]);
 
@@ -898,7 +887,7 @@ watch(adding, (on) => {
         <Transition :name="tabMotion" mode="out-in">
         <div :key="sideTab" class="tab-content">
         <section v-if="sideTab === 'room'" class="block room-tab">
-          <RoomView :topic-id="topicId" compact :live="inFront" />
+          <RoomView :topic-id="topicId" compact :front="inFront" />
           <button
             type="button"
             class="btn small room-open"
