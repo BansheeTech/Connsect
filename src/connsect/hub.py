@@ -134,6 +134,27 @@ def _pick_option(options: list[str], choice: str) -> str:
     raise HubError(f"not one of the options {options}; answer with the exact text or its number")
 
 
+def _settle(policy: ProposalPolicy, voters: list[str], votes: dict[str, str]) -> tuple[str, str | None]:
+    """Status and outcome of a proposal from its voters' votes. Run on every vote and whenever the
+    voters change, since losing a voter can settle it too. Only an approver's vote decides a 'human'
+    proposal, so it stays open here."""
+    if policy == ProposalPolicy.HUMAN:
+        return "open", None
+    tally = Counter(choice for voter, choice in votes.items() if voter in voters)
+    everyone = all(v in votes for v in voters)
+    if policy == ProposalPolicy.MAJORITY:
+        if tally:
+            top, count = tally.most_common(1)[0]
+            if count * 2 > len(voters):
+                return "decided", top
+        return ("no_consensus", None) if everyone else ("open", None)
+    if len(tally) > 1:
+        return "no_consensus", None
+    if everyone:
+        return ("decided", next(iter(tally))) if tally else ("no_consensus", None)
+    return "open", None
+
+
 @dataclass(frozen=True)
 class Participant:
     id: str
@@ -676,11 +697,22 @@ class Hub:
             "UPDATE questions SET status = 'cancelled' WHERE topic_id = ? AND asked_to = ? AND status = 'open'",
             (topic_id, participant_id),
         )
+        # A voter who leaves takes their vote along, and the votes left may now settle the proposal.
         for r in self.db.execute(
-            "SELECT id, voters FROM proposals WHERE topic_id = ? AND status = 'open'", (topic_id,)
+            "SELECT * FROM proposals WHERE topic_id = ? AND status = 'open'", (topic_id,)
         ).fetchall():
             voters = [v for v in store.loads(r["voters"]) if v != participant_id]
-            self.db.execute("UPDATE proposals SET voters = ? WHERE id = ?", (store.dumps(voters), r["id"]))
+            votes = {k: v for k, v in store.loads(r["votes"]).items() if k != participant_id}
+            status, outcome = _settle(ProposalPolicy(r["policy"]), voters, votes)
+            self.db.execute(
+                "UPDATE proposals SET voters = ?, votes = ?, status = ?, outcome = ?, decided_at = ? WHERE id = ?",
+                (store.dumps(voters), store.dumps(votes), status, outcome, now if status != "open" else None, r["id"]),
+            )
+            if status != "open":
+                self._emit(topic_id, "proposal.closed", SYSTEM_ACTOR, {
+                    "proposal_id": r["id"], "question": r["text"], "status": status, "outcome": outcome,
+                    "votes": votes,
+                })
         self.db.execute(
             "DELETE FROM topic_members WHERE topic_id = ? AND participant_id = ?", (topic_id, participant_id)
         )
@@ -1410,22 +1442,10 @@ class Hub:
                 raise Conflict(f"you already voted {votes[p.id]!r} on proposal {proposal_id}")
             choice = _pick_option(store.loads(row["options"]), option)
             votes[p.id] = choice
-            status, outcome = "open", None
-            tally = Counter(votes.values())
             if policy == ProposalPolicy.HUMAN:
-                if p.is_approver:
-                    status, outcome = "decided", choice
-            elif policy == ProposalPolicy.MAJORITY:
-                top, count = tally.most_common(1)[0]
-                if count * 2 > len(voters):
-                    status, outcome = "decided", top
-                elif all(v in votes for v in voters):
-                    status = "no_consensus"
-            elif policy == ProposalPolicy.UNANIMOUS:
-                if len(tally) > 1:
-                    status = "no_consensus"
-                elif all(v in votes for v in voters):
-                    status, outcome = "decided", choice
+                status, outcome = ("decided", choice) if p.is_approver else ("open", None)
+            else:
+                status, outcome = _settle(policy, voters, votes)
             self.db.execute(
                 "UPDATE proposals SET votes = ?, status = ?, outcome = ?, decided_at = ? WHERE id = ?",
                 (store.dumps(votes), status, outcome, self.clock() if status != "open" else None, proposal_id),

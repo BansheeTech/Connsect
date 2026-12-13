@@ -542,6 +542,33 @@ def test_remove_member_requeues_and_cleans_up(hub: Hub, people):
     assert q["status"] == "open"
 
 
+def test_remove_member_settles_open_proposals(hub: Hub, people):
+    claude, hermes, deepseek, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes", "deepseek"])
+    # Two votes apart and one missing: removing the voter still owed closes it with no consensus.
+    split = hub.propose(claude, "tp", "Which cache?", ["purge all", "purge paths"])["proposal_id"]
+    hub.vote(claude, split, "purge all")
+    hub.vote(hermes, split, "purge paths")
+    # The removed member's vote no longer counts: one yes of two voters is not a majority.
+    leaving = hub.propose(claude, "tp", "Ship?", ["yes", "no"])["proposal_id"]
+    hub.vote(deepseek, leaving, "yes")
+    # Every vote left agrees: removing the one voter who had not voted decides it.
+    agreed = hub.propose(claude, "tp", "Rotate?", ["yes", "no"], policy="unanimous")["proposal_id"]
+    hub.vote(claude, agreed, "yes")
+    hub.vote(hermes, agreed, "yes")
+    hub.remove_member(claude, "tp", "deepseek")
+
+    closed = {e["data"]["proposal_id"]: e["data"] for e in hub.fetch_events(hermes, "tp")
+              if e["type"] == "proposal.closed"}
+    assert closed[split]["status"] == "no_consensus"
+    assert closed[agreed]["status"] == "decided" and closed[agreed]["outcome"] == "yes"
+    assert leaving not in closed
+    still = hub.topic_status(claude, "tp")["open_proposals"]
+    assert [(p["id"], p["votes"], p["missing_votes"]) for p in still] == [(leaving, {}, ["claude", "hermes"])]
+    hub.vote(claude, leaving, "yes")
+    assert hub.vote(hermes, leaving, "yes")["outcome"] == "yes"
+
+
 def test_presence_and_client(hub: Hub, people, clock: Clock):
     claude = people[0]
     hub.record_client("claude", "claude-code 2.1.0")
