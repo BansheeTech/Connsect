@@ -304,6 +304,19 @@ def test_rest_for_humans(server):
     assert me["claimable_tasks"][0]["title"] == "Write the changelog"
     r = httpx.patch(f"{url}/api/topics/rest/settings", headers=claude, json={"check_interval_s": 30})
     assert r.status_code == 403 and "human approver" in r.json()["error"]
+    # The web's settings dialog sends only what changed, and the topic's members hear of it.
+    r = httpx.patch(f"{url}/api/topics/rest/settings", headers=owner, json={"max_messages_per_participant": 300})
+    assert r.status_code == 200 and r.json()["settings"]["max_messages_per_participant"] == 300
+    assert r.json()["settings"]["check_interval_s"] == 120
+    r = httpx.patch(f"{url}/api/topics/rest/settings", headers=owner, json={"max_messages_per_participant": 1})
+    assert r.status_code == 400 and "max_messages_per_participant" in r.json()["error"]
+    r = httpx.patch(f"{url}/api/topics/rest/settings", headers=owner, json={"status": "closed"})
+    assert r.status_code == 400 and "not topic settings" in r.json()["error"]
+    # Saving the same values again changes nothing, so nobody is told of a change.
+    r = httpx.patch(f"{url}/api/topics/rest/settings", headers=owner, json={"max_messages_per_participant": 300})
+    assert r.status_code == 200
+    seen = httpx.get(f"{url}/api/events", headers=claude, params={"timeout_s": 0}).json()["events"]
+    assert [e["type"] for e in seen].count("topic.settings_changed") == 1
     status = httpx.get(f"{url}/api/topics/rest", headers=owner).json()
     assert status["waiting_on"] == [{"who": "claude", "what": f"claim task {me['claimable_tasks'][0]['id']}"}]
 

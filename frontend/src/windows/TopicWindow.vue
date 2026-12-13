@@ -17,7 +17,7 @@ import ClampedText from "../components/ClampedText.vue";
 import SideChoice from "../components/SideChoice.vue";
 import CancelQuestion from "../components/CancelQuestion.vue";
 import ConfirmDialog from "../components/ConfirmDialog.vue";
-import TextDialog from "../components/TextDialog.vue";
+import SettingsDialog from "../components/SettingsDialog.vue";
 import ComposeDialog from "../components/ComposeDialog.vue";
 import RoomTuning from "../components/RoomTuning.vue";
 import { useWindowManager } from "@prism-wm/vue";
@@ -404,12 +404,12 @@ document.addEventListener("pointerdown", onOutsidePointer, true);
 onUnmounted(() => document.removeEventListener("pointerdown", onOutsidePointer, true));
 
 const settingsOpen = ref(false);
-const settingsText = computed(() => {
-  const s = topic.value?.settings;
-  if (!s) return "";
-  const lines = Object.entries(s).map(([k, v]) => `${k}: ${v}`);
-  return `${lines.join("\n")}\n\nOnly a human approver can change them.`;
-});
+// The hub lets only a human approver change a topic's settings, and never once it is closed.
+const canEditSettings = computed(() => !!topic.value && !closed.value && me.value.can_approve);
+async function settingsSaved() {
+  await attempt(refresh);
+  await attempt(refreshTopics);
+}
 
 const exporting = ref<"md" | "pdf" | null>(null);
 async function exportAs(format: "md" | "pdf") {
@@ -797,7 +797,14 @@ watch(adding, (on) => {
               </svg>
             </button>
           </div>
-          <TextDialog v-model:visible="settingsOpen" :text="settingsText" title="Session settings" />
+          <SettingsDialog
+            v-if="topic"
+            v-model:visible="settingsOpen"
+            :topic-id="topicId"
+            :settings="topic.settings"
+            :editable="canEditSettings"
+            @saved="settingsSaved"
+          />
         </div>
 
         <div class="side-scroll scroll">

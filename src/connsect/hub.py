@@ -20,6 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from . import files, store
 from .models import (
     OPEN_TASK_STATUSES,
@@ -726,8 +728,16 @@ class Hub:
             topic = self._topic(p, topic_id)
             if topic["status"] == TopicStatus.CLOSED:
                 raise Conflict(f"topic {topic_id!r} is closed")
+            unknown = sorted(set(changes) - set(TopicSettings.model_fields))
+            if unknown:
+                raise HubError(f"not topic settings: {unknown}")
             old = self._settings(topic)
-            new = TopicSettings.model_validate(old.model_dump() | changes)
+            try:
+                new = TopicSettings.model_validate(old.model_dump() | changes)
+            except ValidationError as exc:
+                raise HubError("; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())) from exc
+            if new == old:  # nothing to tell the members
+                return self._topic_view(topic)
             expires_at = topic["created_at"] + new.max_duration_s
             status = topic["status"]
             if status == TopicStatus.STALE and expires_at > self.clock():
