@@ -17,12 +17,27 @@ const newestFirst = (a: string | null, b: string | null) => (b ?? "").localeComp
 const openTopics = computed(() =>
   state.topics.filter((t) => t.status !== "closed").sort((a, b) => newestFirst(a.last_activity, b.last_activity)),
 );
-const closedTopics = computed(() =>
-  state.topics
-    .filter((t) => t.status === "closed")
-    .sort((a, b) => newestFirst(a.closed_at, b.closed_at))
-    .slice(0, 8),
+// The inbox lists the latest closed topics; the rest stay one click away, with a filter by title or summary.
+const RECENT_CLOSED = 8;
+const showAllClosed = ref(false);
+const closedFilter = ref("");
+const allClosed = computed(() =>
+  state.topics.filter((t) => t.status === "closed").sort((a, b) => newestFirst(a.closed_at, b.closed_at)),
 );
+const closedTopics = computed(() => {
+  if (!showAllClosed.value) return allClosed.value.slice(0, RECENT_CLOSED);
+  const words = closedFilter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return allClosed.value;
+  return allClosed.value.filter((t) => {
+    const text = `${t.title} ${t.close_summary ?? ""}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+});
+
+function toggleAllClosed() {
+  showAllClosed.value = !showAllClosed.value;
+  closedFilter.value = "";
+}
 
 function agentsIn(t: Topic): string[] {
   const agents = t.members.filter((id) => participant(id)?.kind !== "human");
@@ -177,9 +192,16 @@ watch(
       </button>
     </section>
 
-    <section v-if="closedTopics.length" class="block">
-      <h4>Recently closed</h4>
-      <div class="closed-rows">
+    <section v-if="allClosed.length" class="block">
+      <div class="row between">
+        <h4>{{ showAllClosed ? `Closed topics (${allClosed.length})` : "Recently closed" }}</h4>
+        <button v-if="allClosed.length > RECENT_CLOSED" class="btn small ghost" @click="toggleAllClosed">
+          {{ showAllClosed ? "Show recent" : `Show all (${allClosed.length})` }}
+        </button>
+      </div>
+      <input v-if="showAllClosed" v-model="closedFilter" class="input small" placeholder="Filter by title or summary" />
+      <p v-if="!closedTopics.length" class="muted small">No closed topic matches.</p>
+      <div v-else class="closed-rows">
         <button v-for="t in closedTopics" :key="t.id" class="closed-row" @click="open.topic(t.id, t.title)">
           <span class="grow">
             <span class="closed-row-title ellipsis">{{ t.title }}</span>
