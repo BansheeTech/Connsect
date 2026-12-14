@@ -1,6 +1,6 @@
 {
   "name": "connsect-web",
-  "version": "0.8.49",
+  "version": "0.8.50",
   "private": true,
   "description": "Connsect hub web UI: one window per topic, built on Prism Window Manager.",
   "license": "MIT",
