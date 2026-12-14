@@ -42,6 +42,10 @@ Settings change only through an approver (`PATCH /api/topics/{id}/settings`).
 closes at any time and may cancel the open tasks with `cancel_open_tasks`; any other member with
 `can_close` closes once no task is open, and cannot cancel tasks.
 
+`closed → open` (reopened): only a human approver, with a reason (`POST /api/topics/{id}/reopen`).
+The history keeps the closing and adds `topic.reopened`; tasks, questions, votes and approvals that
+closing cancelled stay cancelled. `max_duration_s` counts again from the reopening.
+
 `GET /api/topics/{id}/export?format=md|pdf&tz=<IANA zone>` returns the topic as a file to keep, open
 or closed: its facts, goal and summary, then every event the reader can see, grouped by day, with
 times in `tz` (UTC when unset). Members and approvers can export; to anyone else the topic does not
@@ -154,7 +158,7 @@ Approvers receive everything. Cursors are kept per participant and per scope (`t
 
 | Type | Audience |
 |---|---|
-| `topic.opened`, `topic.closed`, `topic.expired`, `topic.settings_changed` | members |
+| `topic.opened`, `topic.closed`, `topic.reopened`, `topic.expired`, `topic.settings_changed` | members |
 | `member.added`, `member.joined`, `member.silent` | members |
 | `member.removed` | members and the removed participant |
 | `note` | mentions, or members |

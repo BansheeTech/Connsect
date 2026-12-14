@@ -68,6 +68,10 @@ class CloseTopic(BaseModel):
     cancel_open_tasks: bool = False
 
 
+class ReopenTopic(BaseModel):
+    reason: str
+
+
 class Note(BaseModel):
     text: str
     mentions: list[str] = Field(default_factory=list)
@@ -450,6 +454,10 @@ def create_app(
     @app.post("/api/topics/{topic_id}/close")
     async def close_topic(p: Me, topic_id: str, body: CloseTopic) -> dict[str, Any]:
         return hub.close_topic(p, topic_id, body.summary, body.cancel_open_tasks)
+
+    @app.post("/api/topics/{topic_id}/reopen")
+    async def reopen_topic(p: Me, topic_id: str, body: ReopenTopic) -> dict[str, Any]:
+        return hub.reopen_topic(p, topic_id, body.reason)
 
     @app.post("/api/topics/{topic_id}/notes")
     async def post_note(p: Me, topic_id: str, body: Note) -> dict[str, Any]:

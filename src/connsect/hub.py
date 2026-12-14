@@ -738,7 +738,8 @@ class Hub:
                 raise HubError("; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())) from exc
             if new == old:  # nothing to tell the members
                 return self._topic_view(topic)
-            expires_at = topic["created_at"] + new.max_duration_s
+            # The duration counts from when the topic last opened: its creation, or its last reopening.
+            expires_at = topic["expires_at"] - old.max_duration_s + new.max_duration_s
             status = topic["status"]
             if status == TopicStatus.STALE and expires_at > self.clock():
                 status = TopicStatus.OPEN.value
@@ -795,6 +796,25 @@ class Hub:
             self._emit(topic_id, "topic.closed", p.id, {
                 "summary": summary.strip(), "cancelled_tasks": [r["id"] for r in open_tasks],
             })
+        return self._topic_view(self._topic(p, topic_id))
+
+    def reopen_topic(self, p: Participant, topic_id: str, reason: str) -> dict[str, Any]:
+        """A human approver opens a closed topic again. Its history stays, closing included; what closing
+        cancelled stays cancelled, and its maximum duration counts again from now."""
+        if not p.is_approver:
+            raise Forbidden("only a human approver can reopen a topic")
+        if not reason.strip():
+            raise HubError("reopening a topic needs a reason")
+        with self._tx():
+            topic = self._topic(p, topic_id)
+            if topic["status"] != TopicStatus.CLOSED:
+                raise Conflict(f"topic {topic_id!r} is not closed")
+            expires_at = self.clock() + self._settings(topic).max_duration_s
+            self.db.execute(
+                "UPDATE topics SET status = ?, closed_at = NULL, close_summary = NULL, expires_at = ? WHERE id = ?",
+                (TopicStatus.OPEN.value, expires_at, topic_id),
+            )
+            self._emit(topic_id, "topic.reopened", p.id, {"reason": reason.strip()})
         return self._topic_view(self._topic(p, topic_id))
 
     def post_note(self, p: Participant, topic_id: str, text: str, mentions: Iterable[str] = ()) -> dict[str, Any]:

@@ -245,6 +245,7 @@ export const api = {
   removeMember: (id: string, participantId: string) => call<Topic>("DELETE", `/api/topics/${q(id)}/members/${q(participantId)}`),
   close: (id: string, summary: string, cancelOpenTasks: boolean) =>
     call<Topic>("POST", `/api/topics/${q(id)}/close`, { summary, cancel_open_tasks: cancelOpenTasks }),
+  reopen: (id: string, reason: string) => call<Topic>("POST", `/api/topics/${q(id)}/reopen`, { reason }),
   note: (id: string, text: string, mentions: string[]) => call<{ ok: boolean }>("POST", `/api/topics/${q(id)}/notes`, { text, mentions }),
   createTask: (
     id: string,

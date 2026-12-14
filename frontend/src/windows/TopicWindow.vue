@@ -56,6 +56,29 @@ const events = computed<HubEvent[]>(() => state.timelines[props.topicId] ?? []);
 const members = computed(() => topic.value?.members ?? []);
 const closed = computed(() => topic.value?.status === "closed");
 const canClose = computed(() => !!topic.value && !closed.value && (topic.value.created_by === me.value.id || me.value.can_approve));
+
+// A human approver opens a closed topic again, saying why; the members read the reason in the timeline.
+const canReopen = computed(() => closed.value && me.value.can_approve);
+const reopening = ref(false);
+const reopenReason = ref("");
+const reopenBusy = ref(false);
+const reopenInput = ref<HTMLInputElement | null>(null);
+async function startReopen() {
+  reopening.value = true;
+  await nextTick();
+  reopenInput.value?.focus();
+}
+async function reopen() {
+  const reason = reopenReason.value.trim();
+  if (!reason) return;
+  reopenBusy.value = true;
+  const ok = await attempt(() => api.reopen(props.topicId, reason));
+  reopenBusy.value = false;
+  if (!ok) return;
+  reopening.value = false;
+  reopenReason.value = "";
+  await attempt(() => Promise.all([refresh(), refreshTopics(), refreshWork()]));
+}
 const kindOf = (id: string) => participant(id)?.kind ?? "agent";
 
 function continues(i: number): boolean {
@@ -733,8 +756,25 @@ watch(adding, (on) => {
           />
         </form>
         <div v-else class="closed-banner">
-          <b>Closed</b> <span class="muted">{{ time(topic?.closed_at) }}</span>
+          <div class="closed-banner-head">
+            <span><b>Closed</b> <span class="muted">{{ time(topic?.closed_at) }}</span></span>
+            <button v-if="canReopen && !reopening" type="button" class="btn small" @click="startReopen">Reopen</button>
+          </div>
           <ClampedText v-if="topic?.close_summary" :text="topic.close_summary" title="Close summary" />
+          <form v-if="reopening" class="reopen-form" @submit.prevent="reopen" @keydown.esc="reopening = false">
+            <input
+              ref="reopenInput"
+              v-model="reopenReason"
+              class="input small"
+              maxlength="500"
+              placeholder="Why does it open again? Its members read this"
+            />
+            <p class="muted small">It opens as it was closed: cancelled tasks, questions and votes stay cancelled.</p>
+            <div class="row">
+              <button class="btn small primary" :disabled="reopenBusy || !reopenReason.trim()">Reopen</button>
+              <button type="button" class="btn small ghost" @click="reopening = false">Keep it closed</button>
+            </div>
+          </form>
         </div>
       </section>
 

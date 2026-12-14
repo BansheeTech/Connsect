@@ -55,6 +55,8 @@ export function describe(e: HubEvent, name: (id: string) => string = (id) => id)
       return { text: "opened the topic", detail: d.goal || undefined, tone: "info" };
     case "topic.closed":
       return { text: "closed the topic", detail: d.summary, tone: "success" };
+    case "topic.reopened":
+      return { text: "reopened the topic", detail: d.reason, tone: "warn" };
     case "topic.expired":
       return { text: "The topic reached its maximum duration and is now stale.", tone: "warn" };
     case "topic.settings_changed":

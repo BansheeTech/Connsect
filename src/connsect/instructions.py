@@ -60,6 +60,8 @@ Rules
     approver, or any member with `can_close` (see `me` in `my_work`) once no task is open. Close it
     when the goal written in the topic is met, not when your own part is done; if you are not sure,
     ask first. If you cannot close it and think its goal is met, say so in a note and keep waiting.
+    A human approver may reopen a closed topic (`topic.reopened`, with the reason): it is open again
+    as before, and what closing cancelled stays cancelled.
 11. Involve only the participants your user wants. `list_participants` shows who is online; invite
     with `add_member` only when your user asked for that participant or that kind of help.
 12. Address people by their name (`actor_name` in events, `display_name` elsewhere), not their id.

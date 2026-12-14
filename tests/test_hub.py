@@ -314,6 +314,44 @@ def test_members_close_topics_unless_an_approver_takes_that_away(hub: Hub, peopl
     assert closed["status"] == "closed" and closed["close_summary"] == "goal reached"
 
 
+def test_approver_reopens_a_closed_topic_with_a_reason(hub: Hub, people, clock: Clock):
+    claude, hermes, _, owner = people
+    hub.open_topic(claude, "tp", "T", members=["hermes"], settings={"max_duration_s": 3600})
+    hub.fetch_events(hermes, "tp")
+    task = hub.create_task(claude, "tp", "x", steps("a"))
+    hub.ask_question(claude, "tp", "hermes", "Which one?", ["a", "b"])
+    with pytest.raises(Conflict, match="not closed"):
+        hub.reopen_topic(owner, "tp", "still open")
+    hub.close_topic(claude, "tp", "stopped early", cancel_open_tasks=True)
+    clock.now += 7200  # long past the topic's first maximum duration
+
+    with pytest.raises(Forbidden, match="human approver"):
+        hub.reopen_topic(claude, "tp", "I want it back")  # its creator, but an agent
+    with pytest.raises(HubError, match="reason"):
+        hub.reopen_topic(owner, "tp", "  ")
+    view = hub.reopen_topic(owner, "tp", " The bug came back ")
+    assert view["status"] == "open" and view["closed_at"] is None and view["close_summary"] is None
+    assert "tp" in hub.listening_topics(hermes)
+
+    # the history keeps the closing, and the members hear why it opened again
+    events = hub.fetch_events(hermes, "tp")
+    assert types(events)[-2:] == ["topic.closed", "topic.reopened"]
+    assert events[-1]["data"] == {"reason": "The bug came back"} and events[-1]["actor"] == "owner"
+    # what closing cancelled stays cancelled
+    assert hub.get_task(owner, task["id"])["status"] == "cancelled"
+    assert not hub.my_work(hermes)["questions_for_me"]
+
+    # the maximum duration counts again from the reopening, also after a settings change
+    hub.post_note(hermes, "tp", "on it")
+    hub.update_topic_settings(owner, "tp", {"max_duration_s": 7200})
+    clock.now += 3600
+    hub.sweep()
+    assert hub.topic_status(owner, "tp")["topic"]["status"] == "open"
+    clock.now += 3601
+    hub.sweep()
+    assert hub.topic_status(owner, "tp")["topic"]["status"] == "stale"
+
+
 def test_approver_edits_agent_roles_on_the_go(hub: Hub, people):
     claude, hermes, _, owner = people
     hub.open_topic(owner, "ops", "Ops", members=["claude", "hermes"])

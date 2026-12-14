@@ -10,7 +10,7 @@ export const SOUND_KINDS: { id: SoundKind; label: string; hint: string }[] = [
   { id: "question", label: "Questions for you", hint: "An agent asks you something, or a vote waits on you." },
   { id: "approval", label: "Approvals", hint: "A step waits for a human approver." },
   { id: "answer", label: "Answers", hint: "Someone answers a question or casts a vote." },
-  { id: "warning", label: "Warnings", hint: "An agent goes silent, a task is sent back or drops its claim, a topic runs out of time." },
+  { id: "warning", label: "Warnings", hint: "An agent goes silent, a task is sent back or drops its claim, a topic runs out of time or is reopened." },
   { id: "done", label: "Done", hint: "A task is accepted, a vote is decided, a topic is closed." },
   { id: "note", label: "Notes and files", hint: "Every new note or shared file in your topics." },
 ];
@@ -156,6 +156,7 @@ function kindOf(e: HubEvent, me: Participant): SoundKind | null {
     case "member.silent":
     case "task.lease_expired":
     case "topic.expired":
+    case "topic.reopened":
       return "warning";
     case "task.reviewed":
       return d.accepted ? "done" : "warning";

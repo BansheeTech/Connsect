@@ -328,6 +328,23 @@ def test_rest_for_humans(server):
     assert httpx.get(f"{url}/api/topics/rest/export", headers=claude, params={"format": "doc"}).status_code == 422
 
 
+def test_an_approver_reopens_a_topic_from_the_web(server):
+    url = server["url"]
+    owner = {"Authorization": f"Bearer {server['owner']}"}
+    claude = {"Authorization": f"Bearer {server['claude']}"}
+    httpx.post(f"{url}/api/topics", headers=owner, json={"topic_id": "again", "title": "Again", "members": ["claude"]})
+    httpx.post(f"{url}/api/topics/again/close", headers=owner, json={"summary": "done"})
+    r = httpx.post(f"{url}/api/topics/again/reopen", headers=claude, json={"reason": "more to do"})
+    assert r.status_code == 403 and "human approver" in r.json()["error"]
+    r = httpx.post(f"{url}/api/topics/again/reopen", headers=owner, json={"reason": ""})
+    assert r.status_code == 400 and "reason" in r.json()["error"]
+    r = httpx.post(f"{url}/api/topics/again/reopen", headers=owner, json={"reason": "more to do"})
+    assert r.status_code == 200 and r.json()["status"] == "open"
+    assert httpx.post(f"{url}/api/topics/again/reopen", headers=owner, json={"reason": "again"}).status_code == 409
+    md = httpx.get(f"{url}/api/topics/again/export", headers=owner).text
+    assert "reopened the topic" in md and "more to do" in md
+
+
 def test_a_person_turns_down_a_question_from_the_web(server):
     url = server["url"]
     owner = {"Authorization": f"Bearer {server['owner']}"}

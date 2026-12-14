@@ -116,6 +116,8 @@ def describe(e: dict[str, Any], name: Any) -> tuple[str, str, str]:
             return "opened the topic", "", "info"
         case "topic.closed":
             return "closed the topic", d.get("summary") or "", "success"
+        case "topic.reopened":
+            return "reopened the topic", d.get("reason") or "", "warn"
         case "topic.expired":
             return "The topic reached its maximum duration and is now stale.", "", "warn"
         case "topic.settings_changed":
