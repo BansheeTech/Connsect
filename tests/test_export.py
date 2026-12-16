@@ -71,14 +71,67 @@ def paragraphs(flow: list) -> list[str]:
 
 
 def test_pdf_notes_render_markdown_like_the_topic_window():
-    from reportlab.platypus import Preformatted, Table
+    from reportlab.platypus import Paragraph, Preformatted, Table
+
+    from connsect.box import Box
 
     flow = render("## Report\n\n- **one**\n- two\n\n```\nnpm run build\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> quoted")
     texts = paragraphs(flow)
     assert texts[0] == "Report" and texts[1] == "<b>one</b>" and texts[2] == "two"
-    tables = [f for f in flow if isinstance(f, Table)]
-    assert len(tables) == 3  # the code box, the table and the quote
-    assert isinstance(tables[0]._cellvalues[0][0], Preformatted)
+    boxes = [f for f in flow if isinstance(f, Box)]
+    assert [type(b.content[0]) for b in boxes] == [Preformatted, Table, Paragraph]  # code, table and quote
+
+
+PROSE = "The tests ran twice with the same result, and these numbers come from the second run. " * 6
+LINES = "\n".join(f"line {i}" for i in range(300))
+
+
+@pytest.mark.parametrize("text", [
+    "# Findings\n\n" + "\n\n".join(f"{i}. {PROSE}" for i in range(30)),
+    PROSE * 20,
+    f"```\n{LINES}\n```",
+    "- in a list\n\n  ```\n" + "\n".join(f"  {line}" for line in LINES.splitlines()) + "\n  ```",
+    "> " + "\n>\n> ".join([PROSE] * 30),
+    "> > " + "\n> >\n> > ".join([PROSE] * 30),
+    f"| a | b |\n|---|---|\n| {PROSE * 12} | x |",
+    f"| {PROSE * 12} | b |\n|---|---|\n| 1 | 2 |",
+    "|" + "a|" * 60 + "\n|" + "---|" * 60 + "\n|" + "b|" * 60,
+], ids=["long", "paragraph", "code", "code-in-list", "quote", "nested-quote", "cell", "header-cell", "columns"])
+def test_pdf_blocks_longer_than_a_page_go_on_in_the_next(setup, text):
+    hub, ada, ops, _ = setup
+    hub.open_topic(ada, "long-1", "Long", text, ["ops-agent"])
+    hub.post_note(ops, "long-1", text)
+    hub.close_topic(ada, "long-1", text)
+    assert export.pdf(export.build(hub, ada, "long-1")).startswith(b"%PDF")
+
+
+def test_pdf_event_lines_longer_than_a_page_go_on_in_the_next(setup):
+    hub, ada, ops, _ = setup
+    hub.open_topic(ada, "long-2", "Long", "", ["ops-agent"])
+    hub.ask_question(ops, "long-2", "ada", PROSE * 20, ["yes", "no"])
+    hub.create_task(ops, "long-2", PROSE * 20, [{"description": "a", "verify": "b"}])
+    assert export.pdf(export.build(hub, ada, "long-2")).startswith(b"%PDF")
+
+
+@pytest.mark.parametrize("lines", range(40, 75))
+def test_pdf_blocks_about_as_tall_as_a_page_fit(setup, lines):
+    hub, ada, *_ = setup
+    hub.open_topic(ada, "edge", "Edge", "```\n" + "\n".join(["x"] * lines) + "\n```")
+    hub.post_note(ada, "edge", "\n".join(["> word"] * lines))
+    assert export.pdf(export.build(hub, ada, "edge")).startswith(b"%PDF")
+
+
+def test_a_box_split_over_pages_keeps_all_its_content():
+    from connsect.box import Box
+
+    [box] = render(f"```\n{LINES}\n```")
+    pieces = []
+    while box:
+        head, *rest = box.split(400, 200) if box.wrap(400, 200)[1] > 200 else [box]
+        assert head.wrap(400, 200)[1] <= 200 and isinstance(head, Box)
+        pieces += ["".join(line) for line in head.content[0].lines]
+        box = rest[0] if rest else None
+    assert pieces == LINES.splitlines()
 
 
 def test_pdf_links_show_where_they_go():

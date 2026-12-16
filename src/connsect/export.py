@@ -477,7 +477,9 @@ class MarkdownFlow:
     def _blocks(self, tokens: list[Any], base: Any, width: float) -> list[Any]:
         from reportlab.lib.colors import HexColor
         from reportlab.lib.styles import ParagraphStyle
-        from reportlab.platypus import HRFlowable, Paragraph, Preformatted, Table, TableStyle
+        from reportlab.platypus import HRFlowable, Paragraph, Preformatted
+
+        from .box import Box
 
         flow: list[Any] = []
         lists: list[dict[str, Any]] = []
@@ -514,22 +516,18 @@ class MarkdownFlow:
                                        textColor=HexColor(INK_2))
                 pre = Preformatted(self.clean(tok.content.rstrip("\n")), style, maxLineLength=max(20, int(inner / (size * 0.6))),
                                    newLineChars="")
-                flow += self._box([[pre]], width - indent, indent, PAPER)
+                flow.append(Box([pre], indent=indent, pad=(7, 5, 7, 6), fill=PAPER, space_after=4))
             elif kind == "hr":
                 flow.append(HRFlowable(width="100%", thickness=0.6, color=HexColor(RULE), spaceBefore=3, spaceAfter=5))
             elif kind == "blockquote_open":
                 end = self._close(tokens, i)
                 quoted = ParagraphStyle("quote", parent=base, textColor=HexColor(INK_2))
-                inner = self._blocks(tokens[i + 1:end], quoted, width - indent - 12)
-                table = Table([[inner]], colWidths=[width - indent], hAlign="LEFT")
-                table.setStyle(TableStyle([("LINEBEFORE", (0, 0), (0, 0), 2, HexColor(RULE)),
-                                           ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                                           ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
-                flow += self._indented(table, indent)
+                inner = self._blocks(tokens[i + 1:end], quoted, width - indent - 10)
+                flow.append(Box(inner, indent=indent, pad=(10, 0, 0, 0), bar=RULE, space_after=4))
                 i = end
             elif kind == "table_open":
                 end = self._close(tokens, i)
-                flow += self._indented(self._table(tokens[i + 1:end], base, width - indent), indent)
+                flow.append(Box([self._table(tokens[i + 1:end], base, width - indent)], indent=indent, space_after=4))
                 i = end
             i += 1
         return flow
@@ -564,31 +562,43 @@ class MarkdownFlow:
                 rows[-1].append(Paragraph(text, head if tok.type == "th_open" else cell))
         cols = max((len(r) for r in rows), default=1)
         rows = [r + [""] * (cols - len(r)) for r in rows]
-        table = Table(rows, colWidths=[width / cols] * cols, repeatRows=header, hAlign="LEFT")
-        style = [("GRID", (0, 0), (-1, -1), 0.5, HexColor(RULE)), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        # A page ends between rows, so a row that could outgrow one becomes several, with no line between them.
+        side = min(6, width / cols / 4)  # tens of columns leave little room for the space around their text
+        pieces = [self._short_rows(r, width / cols - 2 * side) for r in rows]
+        top = len(pieces[0]) if pieces else 0
+        table = Table([r for p in pieces for r in p], colWidths=[width / cols] * cols,
+                      repeatRows=header if top == 1 else 0, hAlign="LEFT")
+        line = (0.5, HexColor(RULE))
+        style = [("BOX", (0, 0), (-1, -1), *line), ("LINEBEFORE", (1, 0), (-1, -1), *line), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                  ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                 ("LEFTPADDING", (0, 0), (-1, -1), 6), ("RIGHTPADDING", (0, 0), (-1, -1), 6)]
+                 ("LEFTPADDING", (0, 0), (-1, -1), side), ("RIGHTPADDING", (0, 0), (-1, -1), side)]
+        at = 0
+        for p in pieces:
+            end = at + len(p) - 1
+            style += [("LINEABOVE", (0, at), (-1, at), *line), ("LINEBELOW", (0, end), (-1, end), *line)]
+            if len(p) > 1:
+                style += [("BOTTOMPADDING", (0, at), (-1, end - 1), 0), ("TOPPADDING", (0, at + 1), (-1, end), 0)]
+            at = end + 1
         if header:
-            style.append(("BACKGROUND", (0, 0), (-1, 0), HexColor(PAPER_SUNK)))
+            style.append(("BACKGROUND", (0, 0), (-1, top - 1), HexColor(PAPER_SUNK)))
         table.setStyle(TableStyle(style))
         return table
 
-    def _box(self, cells: list[list[Any]], width: float, indent: float, back: str) -> list[Any]:
-        from reportlab.lib.colors import HexColor
-        from reportlab.platypus import Table, TableStyle
-
-        table = Table(cells, colWidths=[width], hAlign="LEFT", cornerRadii=[4, 4, 4, 4])
-        table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), HexColor(back)),
-                                   ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-                                   ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
-        return self._indented(table, indent)
-
     @staticmethod
-    def _indented(flowable: Any, indent: float) -> list[Any]:
-        """A block moved in to its list's depth, with the space a paragraph leaves after it."""
-        from reportlab.platypus import Indenter, Spacer
-
-        return [Indenter(left=indent), flowable, Indenter(left=-indent), Spacer(0, 4)]
+    def _short_rows(row: list[Any], width: float, limit: float = 200) -> list[list[Any]]:
+        """The row's cells cut into rows of at most `limit` points of text."""
+        out: list[list[Any]] = []
+        while True:
+            now: list[Any] = []
+            rest: list[Any] = []
+            for cell in row:
+                parts = cell.split(width, limit) if cell and cell.wrap(width, limit)[1] > limit else []
+                now.append(parts[0] if len(parts) > 1 else cell)
+                rest.append(parts[1] if len(parts) > 1 else "")
+            out.append(now)
+            if not any(rest):
+                return out
+            row = rest
 
 
 def pdf(t: Transcript) -> bytes:
@@ -598,6 +608,8 @@ def pdf(t: Transcript) -> bytes:
     from reportlab.lib.units import mm
     from reportlab.pdfgen.canvas import Canvas
     from reportlab.platypus import Flowable, Indenter, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    from .box import Box
 
     glyphs = _register_fonts()
 
@@ -641,12 +653,22 @@ def pdf(t: Transcript) -> bytes:
             draw_avatar(self.canv, 0, 0, self.size, self.person, self.fill)
 
     class Beside(Flowable):
-        """An avatar at the top left of a paragraph that never splits: note headers and event lines."""
+        """An avatar at the top left of a paragraph: note headers and event lines. One too long for its
+        page goes on in the next one, without repeating the avatar."""
 
-        def __init__(self, avatar: Avatar, para: Paragraph, gap: float, keep: bool = False):
+        def __init__(self, avatar: Avatar, para: Paragraph, gap: float, keep: bool = False, first: bool = True):
             super().__init__()
-            self.avatar, self.para, self.gap = avatar, para, gap
+            self.avatar, self.para, self.gap, self.first = avatar, para, gap, first
             self.keepWithNext = keep
+
+        def split(self, avail_w: float, avail_h: float) -> list[Any]:
+            if avail_h < self.avatar.size:
+                return []
+            parts = self.para.split(avail_w - self.avatar.size - self.gap, avail_h)
+            if len(parts) < 2:
+                return []
+            return [Beside(self.avatar, parts[0], self.gap, first=self.first),
+                    Beside(self.avatar, parts[1], self.gap, bool(self.keepWithNext), first=False)]
 
         def wrap(self, avail_w: float, avail_h: float) -> tuple[float, float]:
             _, self.ph = self.para.wrap(avail_w - self.avatar.size - self.gap, avail_h)
@@ -654,7 +676,8 @@ def pdf(t: Transcript) -> bytes:
             return avail_w, self.h
 
         def draw(self) -> None:
-            self.avatar.drawOn(self.canv, 0, self.h - self.avatar.size)
+            if self.first:
+                self.avatar.drawOn(self.canv, 0, self.h - self.avatar.size)
             offset = (self.avatar.size - self.ph) / 2 if self.ph < self.avatar.size else 0
             self.para.drawOn(self.canv, self.avatar.size + self.gap, self.h - self.ph - offset)
 
@@ -698,16 +721,12 @@ def pdf(t: Transcript) -> bytes:
                                ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)]))
     story += [Spacer(0, 4), table]
     # Notes, the goal and the summary are Markdown, rendered as the topic window renders them.
-    width = A4[0] - 36 * mm
+    width = A4[0] - 36 * mm - 12  # reportlab's frame keeps 6 pt at each side
     rich = MarkdownFlow(clean, topic["members"])
     NOTE_INDENT = 30
 
-    def boxed(text: str, back: str, border: str) -> Table:
-        box = Table([[rich.render(text, s_agent, width - 18)]], colWidths=[width], hAlign="LEFT", cornerRadii=[4] * 4)
-        box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), HexColor(back)), ("BOX", (0, 0), (-1, -1), 0.6, HexColor(border)),
-                                 ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9),
-                                 ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
-        return box
+    def boxed(text: str, back: str, border: str) -> Box:
+        return Box(rich.render(text, s_agent, width - 18), pad=(9, 7, 9, 7), fill=back, border=border)
 
     if topic.get("goal"):
         story += [Paragraph("Goal", s_h2), boxed(topic["goal"], PAPER, RULE), Spacer(0, 6)]
