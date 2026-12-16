@@ -345,6 +345,22 @@ def test_an_approver_reopens_a_topic_from_the_web(server):
     assert "reopened the topic" in md and "more to do" in md
 
 
+def test_an_approver_deletes_a_closed_topic_from_the_web(server):
+    url = server["url"]
+    owner = {"Authorization": f"Bearer {server['owner']}"}
+    claude = {"Authorization": f"Bearer {server['claude']}"}
+    httpx.post(f"{url}/api/topics", headers=owner, json={"topic_id": "gone", "title": "Gone", "members": ["claude"]})
+    r = httpx.delete(f"{url}/api/topics/gone", headers=owner)
+    assert r.status_code == 409 and "close it" in r.json()["error"]
+    httpx.post(f"{url}/api/topics/gone/close", headers=owner, json={"summary": "done"})
+    r = httpx.delete(f"{url}/api/topics/gone", headers=claude)
+    assert r.status_code == 403 and "human approver" in r.json()["error"]
+    r = httpx.delete(f"{url}/api/topics/gone", headers=owner)
+    assert r.status_code == 200 and r.json() == {"topic_id": "gone", "deleted": True}
+    assert httpx.get(f"{url}/api/topics/gone", headers=owner).status_code == 404
+    assert httpx.delete(f"{url}/api/topics/gone", headers=owner).status_code == 404
+
+
 def test_a_person_turns_down_a_question_from_the_web(server):
     url = server["url"]
     owner = {"Authorization": f"Bearer {server['owner']}"}

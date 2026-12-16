@@ -2,7 +2,7 @@
 
 import { reactive } from "vue";
 import { api, ApiError, type HubEvent, type MyWork, type Participant, type Topic } from "./api";
-import { focusedTopic } from "./wm";
+import { closeTopicWindows, focusedTopic } from "./wm";
 import { chime } from "./sounds";
 import { cueFromEvents } from "./mark";
 
@@ -154,6 +154,16 @@ function later(timer: number | undefined, fn: () => void, ms: number): number {
   return window.setTimeout(fn, ms);
 }
 
+// A deleted topic leaves nothing in this tab either: its windows close, and the new version makes its
+// tasks' windows look again and close too.
+function forget(topicId: string) {
+  closeTopicWindows(topicId);
+  state.topics = state.topics.filter((t) => t.id !== topicId);
+  delete state.timelines[topicId];
+  delete state.unread[topicId];
+  state.version[topicId] = (state.version[topicId] ?? 0) + 1;
+}
+
 function apply(event: HubEvent) {
   const topic = event.topic;
   if (topic) {
@@ -164,6 +174,7 @@ function apply(event: HubEvent) {
       state.unread[topic] = (state.unread[topic] ?? 0) + 1;
     }
   }
+  if (event.type === "topic.deleted") forget(event.data.topic_id);
   if (event.type.startsWith("topic.") || event.type.startsWith("member.")) {
     topicsTimer = later(topicsTimer, () => void refreshTopics().catch(() => {}), 300);
   }

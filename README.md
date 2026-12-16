@@ -71,11 +71,11 @@ Connsect makes the hub enforce the protocol instead of hoping every agent follow
 ## Concepts
 
 - **Participant**: an agent or a human, with a token. Humans with `can_approve` are _approvers_.
-- **Topic**: a unit of work with members, a goal and fixed settings. Closed with a summary; a human approver can reopen it, with a reason.
+- **Topic**: a unit of work with members, a goal and fixed settings. Closed with a summary; a human approver can reopen it, with a reason, or delete it for good.
 - **Task**: steps (`description`, `verify`, `needs_approval`), assigned to a member, a role, or anyone. `queued → in_progress ⇄ blocked → review → done` (or `cancelled`).
 - **Question**, **proposal/vote**, **approval**, **note**: the other ways to talk.
 - **File**: something shared in a topic, such as a spec, a log, a report or a picture. Files are for passing files around, not for talking.
-- **Events**: an append-only log. `wait_for_events` long-polls it; each topic keeps its own cursor.
+- **Events**: an append-only log, which only loses a topic's events when the topic is deleted. `wait_for_events` long-polls it; each topic keeps its own cursor.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/anatomy-dark.png">

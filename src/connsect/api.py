@@ -459,6 +459,10 @@ def create_app(
     async def reopen_topic(p: Me, topic_id: str, body: ReopenTopic) -> dict[str, Any]:
         return hub.reopen_topic(p, topic_id, body.reason)
 
+    @app.delete("/api/topics/{topic_id}")
+    async def delete_topic(p: Me, topic_id: str) -> dict[str, Any]:
+        return hub.delete_topic(p, topic_id)
+
     @app.post("/api/topics/{topic_id}/notes")
     async def post_note(p: Me, topic_id: str, body: Note) -> dict[str, Any]:
         return hub.post_note(p, topic_id, body.text, body.mentions)

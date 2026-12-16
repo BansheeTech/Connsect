@@ -352,6 +352,75 @@ def test_approver_reopens_a_closed_topic_with_a_reason(hub: Hub, people, clock: 
     assert hub.topic_status(owner, "tp")["topic"]["status"] == "stale"
 
 
+def test_approver_deletes_a_closed_topic_for_good(hub: Hub, people):
+    claude, hermes, _, owner = people
+    ada, _ = hub.add_participant("ada", "human")
+    hub.open_topic(claude, "other", "Other", members=["hermes"])
+    kept = hub.add_file_bytes(claude, "other", "same.txt", b"shared twice")
+    hub.open_topic(claude, "tp", "T", members=["hermes", "ada"])
+    hub.fetch_events(hermes, "tp")
+    task = hub.create_task(claude, "tp", "x", steps("a", approval=(1,)))
+    hub.request_approval(claude, task["id"], 1, "it is external")
+    hub.ask_question(claude, "tp", "hermes", "Which one?", ["a", "b"])
+    hub.propose(claude, "tp", "Which cache?", ["a", "b"])
+    hub.add_file_bytes(claude, "tp", "same.txt", b"shared twice")
+    only = hub.add_file_bytes(claude, "tp", "only.txt", b"only here")
+    gone = hub.files.path(only["sha256"])
+    link = hub.download_link(claude, only["id"])["secret"]
+    with pytest.raises(Conflict, match="close it before"):
+        hub.delete_topic(owner, "tp")
+    hub.close_topic(claude, "tp", "done", cancel_open_tasks=True)
+    with pytest.raises(Forbidden, match="human approver"):
+        hub.delete_topic(claude, "tp")  # its creator, but an agent
+    with pytest.raises(Forbidden, match="human approver"):
+        hub.delete_topic(ada, "tp")  # a member, but not an approver
+    hub.fetch_events(hermes)
+    before = hub.head_seq()
+
+    assert hub.delete_topic(owner, "tp") == {"topic_id": "tp", "deleted": True}
+    for table in ("tasks", "questions", "approvals", "proposals", "events", "files", "topic_members"):
+        rows = hub.db.execute(f"SELECT 1 FROM {table} WHERE topic_id = 'tp'").fetchall()
+        assert not rows, table
+    assert not hub.db.execute("SELECT 1 FROM cursors WHERE scope = 'tp'").fetchall()
+    with pytest.raises(NotFound):
+        hub.topic_status(owner, "tp")
+    with pytest.raises(NotFound):
+        hub.delete_topic(owner, "tp")
+    with pytest.raises(NotFound):
+        hub.take_link(link, "download")
+    # content goes from the disk unless another topic still shares it
+    assert not gone.exists() and hub.read_file(claude, kept["id"])["text"] == "shared twice"
+    assert [t["id"] for t in hub.list_topics(owner, include_closed=True)] == ["other"]
+
+    # the trace says what, who and when; approvers and the people in it see it, agents do not
+    for person in (owner, ada):
+        events, _ = hub.events_after(person, before)
+        assert types(events) == ["topic.deleted"]
+        assert events[0]["topic"] is None and events[0]["actor"] == "owner" and events[0]["data"] == {"topic_id": "tp"}
+    assert hub.fetch_events(hermes) == []
+
+    # its id is free again, and the new topic starts empty
+    hub.open_topic(claude, "tp", "Again", members=["hermes"])
+    assert types(hub.fetch_events(hermes, "tp")) == ["topic.opened"]
+    assert hub.topic_status(owner, "tp")["tasks"] == []
+
+
+def test_a_deleted_topic_leaves_no_text_in_the_database_files(tmp_path):
+    hub = Hub(str(tmp_path / "hub.db"))
+    owner, _ = hub.add_participant("owner", "human", can_approve=True)
+    hub.open_topic(owner, "tp", "T")
+    for i in range(50):
+        hub.post_note(owner, "tp", f"pineapple {i} " * 40)
+    hub.close_topic(owner, "tp", "done")
+
+    def holds_text() -> bool:
+        return any(b"pineapple" in f.read_bytes() for f in tmp_path.glob("hub.db*"))
+
+    assert holds_text()
+    hub.delete_topic(owner, "tp")
+    assert not holds_text()
+
+
 def test_approver_edits_agent_roles_on_the_go(hub: Hub, people):
     claude, hermes, _, owner = people
     hub.open_topic(owner, "ops", "Ops", members=["claude", "hermes"])

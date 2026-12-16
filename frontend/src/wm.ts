@@ -49,6 +49,11 @@ export const open = {
     wm.openWindow("room", { title: `Room · ${title}`, ...centered(940, 660), data: { module: `room:${topicId}`, topicId } }),
 };
 
+// Every window of a topic except its tasks' ones, which only know their task (see TaskWindow).
+export function closeTopicWindows(topicId: string) {
+  for (const w of [...wm.getState().windows]) if (w.data?.topicId === topicId) wm.closeWindow(w.id);
+}
+
 export function focusedTopic(): string | null {
   const s = wm.getState();
   const win = s.windows.find((w) => w.id === s.activeWindowId);

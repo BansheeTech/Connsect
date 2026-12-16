@@ -23,6 +23,7 @@ function confirm() {
     mask-closable
   >
     <p class="confirm-message">{{ message }}</p>
+    <slot />
     <template #footer>
       <div class="clamp-actions">
         <button type="button" class="btn small" @click="visible = false">Cancel</button>

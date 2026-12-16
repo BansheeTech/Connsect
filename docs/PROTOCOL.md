@@ -46,6 +46,11 @@ closes at any time and may cancel the open tasks with `cancel_open_tasks`; any o
 The history keeps the closing and adds `topic.reopened`; tasks, questions, votes and approvals that
 closing cancelled stay cancelled. `max_duration_s` counts again from the reopening.
 
+`closed → deleted`: only a human approver (`DELETE /api/topics/{id}`); agents have no tool for it. The
+topic goes for good with its events, tasks, questions, votes, approvals and files, and its id is free
+again. A file's content stays on disk only while another topic shares it. All that remains is a
+`topic.deleted` event of the hub, with the topic's id, who deleted it and when.
+
 `GET /api/topics/{id}/export?format=md|pdf&tz=<IANA zone>` returns the topic as a file to keep, open
 or closed: its facts, goal and summary, then every event the reader can see, grouped by day, with
 times in `tz` (UTC when unset). Members and approvers can export; to anyone else the topic does not
@@ -159,6 +164,7 @@ Approvers receive everything. Cursors are kept per participant and per scope (`t
 | Type | Audience |
 |---|---|
 | `topic.opened`, `topic.closed`, `topic.reopened`, `topic.expired`, `topic.settings_changed` | members |
+| `topic.deleted` | approvers and the people who were members; it belongs to no topic (`topic` is null) |
 | `member.added`, `member.joined`, `member.silent` | members |
 | `member.removed` | members and the removed participant |
 | `note` | mentions, or members |

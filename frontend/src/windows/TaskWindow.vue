@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { api, type Task } from "../api";
+import { api, ApiError, type Task } from "../api";
 import { attempt, nameOf, refreshWork, state } from "../state";
 import { label, statusTone, time } from "../format";
 import { open, wm } from "../wm";
@@ -35,9 +35,14 @@ watch(
   () => (task.value ? state.version[task.value.topic] : 0),
   () => {
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => void refresh().catch(() => {}), 250);
+    timer = window.setTimeout(() => void refresh().catch(closeIfGone), 250);
   },
 );
+
+// Its topic was deleted, and the task with it.
+function closeIfGone(e: unknown) {
+  if (e instanceof ApiError && e.status === 404 && props._windowId) wm.closeWindow(props._windowId);
+}
 
 async function act(fn: () => Promise<unknown>) {
   if (await attempt(fn)) {

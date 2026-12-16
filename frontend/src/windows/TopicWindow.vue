@@ -79,6 +79,17 @@ async function reopen() {
   reopenReason.value = "";
   await attempt(() => Promise.all([refresh(), refreshTopics(), refreshWork()]));
 }
+
+// A human approver deletes a closed topic for good. Its windows close when topic.deleted arrives, in
+// this tab as in any other (state.ts).
+const confirmingTopicDelete = ref(false);
+const topicDeleteBusy = ref(false);
+async function deleteTopic() {
+  const title = topic.value?.title ?? props.topicId;
+  topicDeleteBusy.value = true;
+  if (await attempt(() => api.deleteTopic(props.topicId))) toast(`Deleted ${title}`, "done");
+  topicDeleteBusy.value = false;
+}
 const kindOf = (id: string) => participant(id)?.kind ?? "agent";
 
 function continues(i: number): boolean {
@@ -758,8 +769,26 @@ watch(adding, (on) => {
         <div v-else class="closed-banner">
           <div class="closed-banner-head">
             <span><b>Closed</b> <span class="muted">{{ time(topic?.closed_at) }}</span></span>
-            <button v-if="canReopen && !reopening" type="button" class="btn small" @click="startReopen">Reopen</button>
+            <div v-if="canReopen && !reopening" class="row">
+              <button type="button" class="btn small danger" :disabled="topicDeleteBusy" @click="confirmingTopicDelete = true">Delete</button>
+              <button type="button" class="btn small" @click="startReopen">Reopen</button>
+            </div>
           </div>
+          <ConfirmDialog
+            v-model:visible="confirmingTopicDelete"
+            :title="`Delete ${topic?.title ?? topicId}`"
+            message="The topic goes for everyone, with its whole conversation, tasks, votes, approvals, recorded effects and files. This cannot be undone."
+            confirm-label="Delete for good"
+            danger
+            @confirm="deleteTopic"
+          >
+            <p class="muted small export-first">
+              Keep a copy first:
+              <button type="button" class="link small" :disabled="exporting !== null" @click="exportAs('md')">Markdown</button>
+              <button type="button" class="link small" :disabled="exporting !== null" @click="exportAs('pdf')">PDF</button>
+              <span v-if="status?.files.length">Files are not in it: download them from the Files tab.</span>
+            </p>
+          </ConfirmDialog>
           <ClampedText v-if="topic?.close_summary" :text="topic.close_summary" title="Close summary" />
           <form v-if="reopening" class="reopen-form" @submit.prevent="reopen" @keydown.esc="reopening = false">
             <input

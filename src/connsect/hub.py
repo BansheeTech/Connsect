@@ -817,6 +817,41 @@ class Hub:
             self._emit(topic_id, "topic.reopened", p.id, {"reason": reason.strip()})
         return self._topic_view(self._topic(p, topic_id))
 
+    def delete_topic(self, p: Participant, topic_id: str) -> dict[str, Any]:
+        """A human approver deletes a closed topic for good, with everything in it. All that stays is a
+        `topic.deleted` event of the hub itself, with the topic's id, who deleted it and when."""
+        if not p.is_approver:
+            raise Forbidden("only a human approver can delete a topic")
+        # The lock spans the blobs' removal too, as in delete_file.
+        with self._lock:
+            with self._tx():
+                topic = self._topic(p, topic_id)
+                if topic["status"] != TopicStatus.CLOSED:
+                    raise Conflict(f"topic {topic_id!r} is not closed; close it before deleting it")
+                people = [r["id"] for r in self.db.execute(
+                    "SELECT p.id FROM topic_members m JOIN participants p ON p.id = m.participant_id"
+                    " WHERE m.topic_id = ? AND p.kind = ?", (topic_id, Kind.HUMAN.value)
+                )]
+                shared = self.db.execute("SELECT id, sha256 FROM files WHERE topic_id = ?", (topic_id,)).fetchall()
+                for table in ("tasks", "questions", "approvals", "proposals", "events", "files", "topic_members"):
+                    self.db.execute(f"DELETE FROM {table} WHERE topic_id = ?", (topic_id,))
+                self.db.execute("DELETE FROM cursors WHERE scope = ?", (topic_id,))
+                self.db.execute("DELETE FROM topics WHERE id = ?", (topic_id,))
+                orphans = [sha for sha in {r["sha256"] for r in shared} if not self.db.execute(
+                    "SELECT 1 FROM files WHERE sha256 = ? AND deleted_at IS NULL", (sha,)
+                ).fetchone()]
+                # Not an event of the topic, which would go with it. People's open tabs follow it; agents
+                # were done with the topic when it closed, so it does not wake them.
+                self._emit(None, "topic.deleted", p.id, {"topic_id": topic_id}, audience=[*people, *self._approvers()])
+            file_ids = {r["id"] for r in shared}
+            self._links = {k: v for k, v in self._links.items()
+                           if v.get("topic_id") != topic_id and v.get("file_id") not in file_ids}
+            for sha in orphans:
+                self.files.remove(sha)
+            # The write-ahead log may still hold the deleted text: fold it into the database and empty it.
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return {"topic_id": topic_id, "deleted": True}
+
     def post_note(self, p: Participant, topic_id: str, text: str, mentions: Iterable[str] = ()) -> dict[str, Any]:
         if not text.strip():
             raise HubError("empty note")
@@ -1557,7 +1592,8 @@ class Hub:
     def _visible(p: Participant, r: Any, my_topics: set[str] | None, skip_own: bool) -> bool:
         if skip_own and r["actor"] == p.id:
             return False
-        if my_topics is not None and r["topic_id"] not in my_topics:
+        # An event of the hub itself belongs to no topic: only its audience decides.
+        if my_topics is not None and r["topic_id"] is not None and r["topic_id"] not in my_topics:
             return False
         audience = store.loads(r["audience"])
         return not audience or p.id in audience or p.is_approver or r["actor"] == p.id
